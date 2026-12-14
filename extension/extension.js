@@ -49,7 +49,7 @@ function decision(x, config, focused, muted) {
     !muted &&
     !['cancelled', 'subagent'].includes(x.kind) &&
     (!completion || mode === 'always' || (mode === 'background' && !focused));
-  return { popup, sound: popup && config.get('sound', false) };
+  return { popup, sound: popup && config.get('sound', true) };
 }
 // Read only explicit user values once. Never copy untrusted workspace settings or edit old keys.
 async function importPreferences(v, context) {
@@ -429,7 +429,7 @@ function attach(v, context, base, opts = {}) {
     if (action === '设置远程会话目录') await remotePath();
   }
   async function preview() {
-    if (config().get('sound', false) && !muted) play('bell');
+    if (config().get('sound', true) && !muted) play('bell');
     const last = history[0];
     const ticket = gen;
     if (!last) {

@@ -2,12 +2,13 @@
 
 Kiro 完成一轮对话时，点通知里的 **打开会话** 返回原聊天。需要批准或回答时，点 **查看请求** 或 **去回答**。打开请求不会自动批准操作。
 
-## 安装评审版
+## 安装
 
-1. [下载 1.0.1 评审版](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/review/compact-a/YuanhaoLiu.kiro-turn-notifier-1.0.1.vsix)，在本机扩展面板选择 **… → Install from VSIX…**。SSH 窗口也安装在本机。
+1. 在 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=YuanhaoLiu.kiro-turn-notifier) 或 [Open VSX](https://open-vsx.org/extension/YuanhaoLiu/kiro-turn-notifier) 搜索并安装 `YuanhaoLiu.kiro-turn-notifier`。SSH 窗口也安装在本机。
 2. 如果安装过 `local-preview.kiro-turn-notifier`，先停用旧版，防止重复通知。
 3. 重载窗口，打开受信任的项目并开始对话。原生 VS Code 中要打开 Kiro 聊天，请另装 [Kiro for VS Code](https://open-vsx.org/extension/kiro/kiro-for-vscode)。仅使用 CLI 时可跳过。
-4. 如要回到正式版，在扩展面板中对该扩展使用 **Install Another Version…**，选择 1.0.0。
+
+也可[下载 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.0.1.vsix)，在本机扩展面板选择 **… → Install from VSIX…**。
 
 ## 查看提醒
 
@@ -34,12 +35,12 @@ Kiro 完成一轮对话时，点通知里的 **打开会话** 返回原聊天。
 | 设置 | 默认值 | 使用方法 |
 | --- | --- | --- |
 | `kiroTurn.completion` | `always` | 完成、结果未知的结束和 Crew 回复。可选 `always` 始终弹窗、`background` 仅窗口在后台时弹窗、`history` 仅记录。 |
-| `kiroTurn.sound` | `false` | 打开后弹窗时播放本机提示音。连续事件间隔不到 800 毫秒时不重复响铃。 |
+| `kiroTurn.sound` | `true` | 弹窗时播放本机提示音。取消勾选即可静音。连续事件间隔不到 800 毫秒时不重复响铃。 |
 | `kiroTurn.hideTitle` | `false` | 打开后，通知和最近会话用短编号代替标题，仍显示项目和 SSH 主机。 |
 
 审批、提问、等待操作和异常不受完成提醒模式影响。Linux 本机播放声音需要 paplay 或 pw-play 以及系统音效文件。点 **连接与诊断 → 测试通知** 试听。
 
-首次升级时，如果原来明确关闭了标题显示，评审版会尝试保留这一选择。原先关闭完成提醒或只在后台提醒的偏好也会尝试迁移，优先保留已设置的新值。
+首次升级时，如果原来明确关闭了标题显示，扩展会尝试保留这一选择。原先关闭完成提醒或只在后台提醒的偏好也会尝试迁移，优先保留已设置的新值。
 
 ## 连接与诊断
 

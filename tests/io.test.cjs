@@ -383,7 +383,7 @@ test('config manifest and runtime command names agree', (t) => {
   const props = pkg.contributes.configuration.properties;
   a.deepEqual(Object.fromEntries(Object.entries(props).map(([k, v]) => [k, v.default])), {
     'kiroTurn.completion': 'always',
-    'kiroTurn.sound': false,
+    'kiroTurn.sound': true,
     'kiroTurn.hideTitle': false,
   });
   a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history']);
@@ -483,8 +483,19 @@ test('history-only still allows a user to open the selected session or use CLI',
   await cmd['kiroTurn.recent']();
   a.deepEqual(args, ['chat', '--resume-id', 'sess_21']);
 });
-test('test notification plays sound only when configured and does not add history', async (t) => {
-  const { api, cmd, sounds } = host(t, { sound: true });
+test('explicit silent mode keeps popups silent including preview until re-enabled', (t) => {
+  const prefs = { sound: false };
+  const { api, cmd, sounds, popup } = host(t, prefs);
+  api.show(item(1));
+  void cmd['kiroTurn.preview']();
+  a.equal(popup.length, 2);
+  a.deepEqual(sounds, []);
+  prefs.sound = true;
+  api.show(item(2));
+  a.deepEqual(sounds, ['bell']);
+});
+test('test notification rings by default and does not add history', async (t) => {
+  const { api, cmd, sounds } = host(t);
   void cmd['kiroTurn.preview']();
   a.deepEqual(sounds, ['bell']);
   a.equal(api.history.length, 0);

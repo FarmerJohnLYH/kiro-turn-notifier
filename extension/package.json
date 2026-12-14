@@ -67,7 +67,7 @@
         },
         "kiroTurn.sound": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "application",
           "order": 2,
           "description": "弹窗时播放本机提示音。"

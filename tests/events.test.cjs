@@ -131,12 +131,12 @@ test('urgent events ignore completion filters but respect window pause', () => {
     a.deepEqual(decision({ kind }, cfg, false, true), { popup: false, sound: false });
   }
 });
-test('factory defaults are popups without sound for normal and actionable events', () => {
+test('factory defaults are popups with sound for normal and actionable events', () => {
   const cfg = { get: (k, d) => d };
   for (const kind of ['completed', 'ended', 'approval', 'question', 'failed', 'cancelled', 'subagent']) {
     a.deepEqual(decision({ kind }, cfg, true, false), {
       popup: !['cancelled', 'subagent'].includes(kind),
-      sound: false,
+      sound: !['cancelled', 'subagent'].includes(kind),
     });
   }
 });
