@@ -4,9 +4,11 @@
 
 ## 安装
 
-1. [下载 kiro-turn-notifier-1.0.0.vsix](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-1.0.0.vsix)。
-2. 在本机桌面编辑器的扩展面板点击 **… → Install from VSIX…**，选择安装包。使用 SSH 时也安装在本机。
+1. 如果曾手动安装 `local-preview.kiro-turn-notifier`，先禁用或卸载旧版，避免重复通知。已经配置的项目 Hook 可以保留。
+2. 在本机扩展面板搜索 `@id:YuanhaoLiu.kiro-turn-notifier`，选择 **Kiro Turn Notifier** 并安装。使用 SSH 时也安装在本机。
 3. 重载窗口，打开受信任的项目。从这个项目开始新一轮对话。默认使用文件监听和每 5 秒一次的轮询，启动前的历史消息不会补发。
+
+在 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=YuanhaoLiu.kiro-turn-notifier) 或 [Open VSX](https://open-vsx.org/extension/YuanhaoLiu/kiro-turn-notifier) 查看扩展。离线安装请[下载 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.0.0.vsix)，在扩展面板选择 **… → Install from VSIX…**。
 
 Windows、macOS、Linux（含 Ubuntu）使用同一个安装包。通知和状态栏跟随编辑器的亮色、暗色或高对比度主题。
 
@@ -42,7 +44,7 @@ Hook 仅在收到会话 ID 时写入空标记文件，文件名包含会话 ID�
 
 ## 设置提醒
 
-在设置中搜索 `@ext:local-preview.kiro-turn-notifier`。各类提醒可以选择 `popup`（默认弹窗）、`sound`（声音）、`both`（两者）或 `off`（只保留记录）。取消和子任务默认不弹窗。
+在设置中搜索 `@ext:YuanhaoLiu.kiro-turn-notifier`。各类提醒可以选择 `popup`（默认弹窗）、`sound`（声音）、`both`（两者）或 `off`（只保留记录）。取消和子任务默认不弹窗。
 
 需要完成时响铃、仅在后台提醒且过滤已知耗时不足 5 秒的完成事件时，将下列配置合并到用户设置。
 

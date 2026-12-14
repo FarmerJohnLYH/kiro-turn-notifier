@@ -367,7 +367,7 @@ test('config manifest and runtime command names agree', (t) => {
   const { cmd } = host(t);
   const pkg = require('../extension/package.json');
   a.deepEqual(Object.keys(cmd).sort(), pkg.contributes.commands.map((c) => c.command).sort());
-  a.equal(pkg.publisher + '.' + pkg.name, 'local-preview.kiro-turn-notifier');
+  a.equal(pkg.publisher + '.' + pkg.name, 'YuanhaoLiu.kiro-turn-notifier');
   a.equal(pkg.contributes.configuration.properties['kiroTurn.showDetail'].default, false);
 });
 test('busy scan coalesces changes, no overlapping duplicate reads', async (t) => {
@@ -405,7 +405,7 @@ test('full path through active host with turn metadata and pending question', as
 test('status menu opens extension settings and previews configured sound', async (t) => {
   const { cmd, v, sounds, calls } = host(t, { 'completed.sound': 'prompt' });
   await cmd['kiroTurn.menu']();
-  a.deepEqual(calls[0], ['workbench.action.openSettings', '@ext:local-preview.kiro-turn-notifier']);
+  a.deepEqual(calls[0], ['workbench.action.openSettings', '@ext:YuanhaoLiu.kiro-turn-notifier']);
   v.window.showQuickPick = async (opts) => opts.find((x) => x.label.includes('试听'));
   await cmd['kiroTurn.menu']();
   a.deepEqual(sounds, ['prompt']);

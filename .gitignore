@@ -1,6 +1,7 @@
 node_modules/
 *.vsix
 !/kiro-turn-notifier-*.vsix
+!/YuanhaoLiu.kiro-turn-notifier-*.vsix
 *.log
 .vscode-test/
 .DS_Store

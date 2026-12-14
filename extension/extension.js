@@ -405,7 +405,7 @@ function attach(v, context, base, opts = {}) {
           run: () =>
             v.commands.executeCommand(
               'workbench.action.openSettings',
-              '@ext:local-preview.kiro-turn-notifier',
+              '@ext:YuanhaoLiu.kiro-turn-notifier',
             ),
         },
       ],

@@ -1,4 +1,14 @@
-# Kiro Turn Notifier 1.0.0 · 验证记录
+# Kiro Turn Notifier 1.0.0 · 商店版
+
+[使用说明](README.md) · [下载商店版 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.0.0.vsix)
+
+扩展 ID 为 `YuanhaoLiu.kiro-turn-notifier`。商店提交包 SHA-256 为 `8d2a94d0f00180983cfcbb3d6927c92af6159118a2909ca569fd6c6f533b28ce`。
+
+已从商店提交包解出代码，运行 77 项测试，全部通过。在 Linux x64 的 Kiro 1.7.2 和 VS Code 1.147.0 中分别安装，确认扩展 ID 和版本，逐字节核对脚本与图标。旧版 `local-preview.kiro-turn-notifier` 使用不同的扩展 ID，请先禁用或卸载，防止重复提醒。
+
+---
+
+## 历史版本 · Kiro Turn Notifier 1.0.0 · 本地预览版
 
 [安装与使用](README.md) · [下载 1.0.0 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-1.0.0.vsix)
 
