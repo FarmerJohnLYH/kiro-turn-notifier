@@ -145,11 +145,16 @@ test('unchanged files cause no transcript rereads', async (t) => {
   a.equal(bytes, listener.metrics.bytes);
 });
 test('ignore symlinks to other sessions', async (t) => {
-  if (process.platform === 'win32') return t.skip('needs Windows symlink permission');
   const { root, file, listener, received } = await fixture(t);
-  fs.symlinkSync(path.dirname(file), path.join(root, 'alias'), 'dir');
   fs.mkdirSync(path.join(root, 'bad'));
-  fs.symlinkSync(file, path.join(root, 'bad', 'messages.jsonl'));
+  try {
+    fs.symlinkSync(path.dirname(file), path.join(root, 'alias'), 'dir');
+    fs.symlinkSync(file, path.join(root, 'bad', 'messages.jsonl'), 'file');
+  } catch (e) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(e.code))
+      return t.skip('Windows denied symlink creation');
+    throw e;
+  }
   fs.appendFileSync(file, line('one'));
   await listener.scan();
   a.equal(received.length, 1);

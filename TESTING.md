@@ -4,12 +4,14 @@
 
 安装包 SHA-256 为 `fd7b7d6ff3ec16e752280273657652391ffdd2ce20243c53e8a959f38e174736`。
 
+[GitHub Actions 首次跨平台运行](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/49248843021)中，Ubuntu 与 macOS 各通过 77 项，Windows 通过 76 项，跳过 1 项。后续版本测试会先尝试创建符号链接。可在 [Desktop compatibility](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/workflows/desktop.yml) 查看最近一次结果。
+
 ## 实测范围
 
 | 环境 | 结果 |
 | --- | --- |
 | Debian 13 x64，Node 24.24.0 | 77 项通过。Node 测试覆盖率报告中扩展代码行覆盖 90.66%，分支覆盖 85.12%。单独进程执行的 Stop 脚本不计入这两个比例。 |
-| Kiro IDE 1.4.154 和 1.7.2，VS Code 1.147.0，Linux x64 | 分别用编辑器 CLI 从 0.2.1 升级至 0.3.0 并列出版本。逐字节比较运行脚本和图标，忽略安装器添加的 __metadata 后清单一致。三套 Electron 内置 Node 运行时各通过 77 项测试。 |
+| Kiro IDE 1.4.154 和 1.7.2，VS Code 1.147.0，Linux x64 | 分别用编辑器 CLI 从 0.2.1 升级至 0.3.0 并列出版本。逐字节比较运行脚本和图标，忽略安装器添加的 `__metadata` 后清单一致。三套 Electron 内置 Node 运行时各通过 77 项测试。 |
 | Kiro for VS Code 1.7.25 | 在 VS Code 的隔离配置中与通知扩展同时安装成功。 |
 | Kiro CLI 3.10.2 | 从官方发行包校验 SHA-256 并运行帮助，确认支持 chat --resume-id。未登录账号，未恢复真实对话。 |
 | OpenSSH / SFTP | Linux 本机回环，独立临时服务只读。用 SFTP 实现测试用的 workspace.fs 适配器。启动跳过旧消息，新增一条后模拟连接失败，恢复时在两个会话中各补到一条，重复的 Hook 被合并，共计 3 条。未启动真实编辑器 SSH 图形窗口。 |
@@ -20,7 +22,7 @@
 
 ## 复跑
 
-在仓库根目录使用 Node 24 执行以下命令。测试使用临时数据，Windows 跳过一项需要符号链接权限的测试。
+在仓库根目录使用 Node 24 执行以下命令。测试使用临时数据，Windows 仅在系统拒绝创建符号链接时跳过对应测试。
 
 ```sh
 node --test --experimental-test-coverage tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs
