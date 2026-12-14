@@ -110,33 +110,34 @@ test('fixed platform commands only', () => {
   a.equal(player('darwin', 'bell')[0], '/usr/bin/afplay');
   a.equal(player('freebsd', 'bell'), undefined);
 });
-test('minimum duration only suppresses short completions', () => {
-  const cfg = { get: (k, d) => (k === 'minSeconds' ? 3 : d) };
-  for (const [kind, duration, expected] of [
-    ['completed', 2999, false],
-    ['completed', 3000, true],
-    ['ended', undefined, true],
-    ['approval', 1, true],
-    ['failed', 1, true],
-    ['question', 1, true],
-  ])
-    a.equal(decision({ kind, duration }, cfg, false, false).popup, expected);
+test('completion timing applies to both definitive and unknown outcomes and Crew replies', () => {
+  for (const kind of ['completed', 'ended'])
+    for (const crew of [false, true])
+      for (const completion of ['always', 'background', 'history'])
+        for (const focused of [true, false]) {
+          const cfg = { get: (k, d) => ({ completion, sound: true })[k] ?? d };
+          const expected = completion === 'always' || (completion === 'background' && !focused);
+          a.deepEqual(decision({ kind, crew }, cfg, focused, false), {
+            popup: expected,
+            sound: expected,
+          });
+        }
 });
-test('event modes, pause, focused and background', () => {
-  const cfg = {
-    get: (k, d) =>
-      ({ 'completed.level': 'both', 'approval.level': 'sound', backgroundOnly: true })[k] ?? d,
-  };
-  for (const [kind, focused, mute, pop, sound] of [
-    ['completed', true, false, false, false],
-    ['completed', false, true, false, false],
-    ['completed', false, false, true, true],
-    ['approval', false, false, false, true],
-    ['cancelled', false, false, false, false],
-    ['subagent', false, false, false, false],
-  ]) {
-    const d = decision({ kind }, cfg, focused, mute);
-    a.deepEqual([d.popup, d.sound], [pop, sound]);
+test('urgent events ignore completion filters but respect window pause', () => {
+  const cfg = { get: (k, d) => ({ completion: 'history', sound: true })[k] ?? d };
+  for (const kind of ['approval', 'question', 'failed', 'completed', 'ended', 'cancelled', 'subagent']) {
+    const popup = ['approval', 'question', 'failed'].includes(kind);
+    a.deepEqual(decision({ kind }, cfg, true, false), { popup, sound: popup });
+    a.deepEqual(decision({ kind }, cfg, false, true), { popup: false, sound: false });
+  }
+});
+test('factory defaults are popups without sound for normal and actionable events', () => {
+  const cfg = { get: (k, d) => d };
+  for (const kind of ['completed', 'ended', 'approval', 'question', 'failed', 'cancelled', 'subagent']) {
+    a.deepEqual(decision({ kind }, cfg, true, false), {
+      popup: !['cancelled', 'subagent'].includes(kind),
+      sound: false,
+    });
   }
 });
 test('all byte split points CRLF + Unicode + valid unterminated tail', () => {

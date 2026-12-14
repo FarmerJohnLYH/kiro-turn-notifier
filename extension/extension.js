@@ -7,15 +7,18 @@ const { CrewListener, crewLink } = require('./crew');
 const { Listener } = require('./listener');
 const { makeSound } = require('./sound');
 const { configure, Signals, Merge } = require('./hooks');
-const labels = {
-  completed: '✅ 已完成',
-  ended: '本轮结束',
-  approval: '🔔 待批准',
-  question: '❓ 等你回答',
-  cancelled: '已取消',
-  failed: '⚠️ 异常或中止',
-  subagent: '子任务结束',
+const icons = {
+  completed: '✅',
+  ended: '⏹️',
+  approval: '🔐',
+  question: '❓',
+  failed: '⚠️',
+  cancelled: '🚫',
+  subagent: '🔀',
+  crew: '💬',
+  waiting: '⏳',
 };
+const eventIcon = (x) => icons[x.crew ? 'crew' : x.generic ? 'waiting' : x.kind] || '🔔';
 const VIEW = 'kiroAgent.viewSession',
   SWITCH = 'kiroAgent.sessions.switch';
 async function openChat(v, item, log = () => {}) {
@@ -40,19 +43,35 @@ async function openChat(v, item, log = () => {}) {
   return false;
 }
 function decision(x, config, focused, muted) {
-  const group = x.kind === 'ended' ? 'completed' : x.kind;
-  const mode = config.get(group + '.level', ['cancelled', 'subagent'].includes(group) ? 'off' : 'popup');
-  const tooFast =
-    group === 'completed' && x.duration != null && x.duration < config.get('minSeconds', 0) * 1000;
-  const quiet = muted || tooFast || (focused && config.get('backgroundOnly', false));
-  return {
-    popup: !quiet && ['popup', 'both'].includes(mode),
-    sound: !quiet && ['sound', 'both'].includes(mode),
-    preset: config.get(
-      group + '.sound',
-      group === 'failed' ? 'warning' : ['approval', 'question'].includes(group) ? 'prompt' : 'bell',
-    ),
+  const completion = x.kind === 'completed' || x.kind === 'ended' || x.crew;
+  const mode = config.get('completion', 'always');
+  const popup =
+    !muted &&
+    !['cancelled', 'subagent'].includes(x.kind) &&
+    (!completion || mode === 'always' || (mode === 'background' && !focused));
+  return { popup, sound: popup && config.get('sound', false) };
+}
+// Read only explicit user values once. Never copy untrusted workspace settings or edit old keys.
+async function importPreferences(v, context) {
+  const state = context.globalState;
+  if (state.get('kiroTurn.importedA')) return;
+  const cfg = v.workspace.getConfiguration('kiroTurn');
+  const old = (key) => cfg.inspect(key)?.globalValue;
+  const set = async (key, value) => {
+    if (old(key) === undefined) await cfg.update(key, value, v.ConfigurationTarget.Global);
   };
+  if (old('showTitle') === false) await set('hideTitle', true);
+  if (old('completed.level') === 'off') await set('completion', 'history');
+  else if (old('backgroundOnly') === true) await set('completion', 'background');
+  if (!state.get('kiroTurn.crew')) {
+    const home = old('crewHome'),
+      port = old('crewPort');
+    const options = {};
+    if (typeof home === 'string' && path.isAbsolute(home)) options.home = home;
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) options.port = port;
+    if (Object.keys(options).length) await state.update('kiroTurn.crew', options);
+  }
+  await state.update('kiroTurn.importedA', true);
 }
 function attach(v, context, base, opts = {}) {
   const history = [],
@@ -63,6 +82,8 @@ function attach(v, context, base, opts = {}) {
   };
   const play = opts.play || makeSound(log);
   const config = () => v.workspace.getConfiguration('kiroTurn');
+  const titles = () => !opts.protectTitle && !config().get('hideTitle', false);
+  const crewOptions = () => context.globalState?.get('kiroTurn.crew') || {};
   let muted = false,
     gen = 0,
     disposed = false;
@@ -75,19 +96,20 @@ function attach(v, context, base, opts = {}) {
     /kiro/i.test(v.env.appName || '') ||
     v.extensions.getExtension('kiro.kiro-for-vscode') ||
     v.extensions.getExtension('kiro.kiroAgent');
-  const buttons = (x) =>
-    x.crew
-      ? ['打开 Crew']
-      : cliId(x)
-        ? hasEditor()
-          ? ['打开会话', '用 CLI 恢复']
-          : ['用 CLI 恢复', '打开会话']
-        : ['打开会话'];
-  async function navigate(item, action = buttons(item)[0]) {
+  function primary(x) {
+    if (x.crew) return '打开 Crew';
+    if (!hasEditor() && cliId(x)) return '用 CLI 恢复';
+    if (x.generic || x.kind === 'failed') return '查看会话';
+    if (x.kind === 'approval') return '查看请求';
+    if (x.kind === 'question') return '去回答';
+    if (x.kind === 'subagent') return '打开主会话';
+    return '打开会话';
+  }
+  async function navigate(item, action = primary(item)) {
     if (disposed) return;
     if (item.crew) {
       if (!crew) return;
-      const url = crewLink(item.id, config().get('crewPort', 5476));
+      const url = crewLink(item.id, crewOptions().port ?? 5476);
       if (url && (await v.env.openExternal(v.Uri.parse(url)))) return;
       void v.window.showWarningMessage('无法打开本机 Crew，请确认 Gateway 正在运行并检查端口。');
       return;
@@ -117,9 +139,9 @@ function attach(v, context, base, opts = {}) {
       crew = undefined;
       for (let i = history.length - 1; i >= 0; i--) if (history[i].crew) history.splice(i, 1);
     } else {
-      const custom = config().get('crewHome', '').trim();
+      const custom = (crewOptions().home || '').trim();
       if (custom && !path.isAbsolute(custom)) {
-        void v.window.showWarningMessage('crewHome 需要本机绝对路径。');
+        void v.window.showWarningMessage('Crew 数据目录需要本机绝对路径。');
         return;
       }
       const home = process.env.KIROCREW_HOME;
@@ -131,8 +153,7 @@ function attach(v, context, base, opts = {}) {
           if (c === crew) show(x);
         },
         {
-          titles: () => config().get('showTitle', true),
-          details: () => config().get('showDetail', false),
+          titles,
         },
       );
       crew = c;
@@ -144,15 +165,59 @@ function attach(v, context, base, opts = {}) {
       3500,
     );
   }
+  async function crewMenu() {
+    const old = crewOptions();
+    const choice = await v.window.showQuickPick(
+      [
+        {
+          label: crew ? '关闭本机 Crew 提醒' : '开启本机 Crew 提醒',
+          description: '仅当前窗口',
+          key: 'toggle',
+        },
+        { label: '本机数据目录', description: old.home || '自动识别', key: 'home' },
+        { label: '本机端口', description: String(old.port ?? 5476), key: 'port' },
+      ],
+      { title: 'Kiro Crew' },
+    );
+    if (!choice || disposed) return;
+    if (choice.key === 'toggle') return toggleCrew();
+    const dir = choice.key === 'home';
+    const validateInput = (input) => {
+      const val = input.trim();
+      if (!val) return;
+      if (dir) return !path.isAbsolute(val) ? '请输入本机绝对路径。' : undefined;
+      if (!/^\d+$/.test(val) || Number(val) < 1 || Number(val) > 65535) return '端口范围为 1–65535。';
+    };
+    const answer = await v.window.showInputBox({
+      title: dir ? 'Crew 数据目录' : 'Crew 端口',
+      value: dir ? old.home || '' : String(old.port ?? 5476),
+      prompt: dir ? '包含 sessions 的目录，留空恢复自动识别。' : '留空恢复为 5476。',
+      validateInput,
+    });
+    if (answer === undefined || disposed || validateInput(answer)) return;
+    const val = answer.trim();
+    await context.globalState.update('kiroTurn.crew', {
+      ...old,
+      [choice.key]: dir ? val : Number(val) || 5476,
+    });
+    if (crew && dir && !disposed) {
+      toggleCrew();
+      toggleCrew();
+    }
+  }
   const bar = v.window.createStatusBarItem(v.StatusBarAlignment.Right, 60);
   bar.command = 'kiroTurn.menu';
   function render() {
-    bar.text =
-      (muted ? '$(bell-slash)' : '$(bell)') + ' Kiro' + (history.length ? ' · ' + history.length : '');
-    bar.tooltip = target
-      ? 'SSH · ' + target.alias + ' · ' + (active[0]?.info || '请设置远程会话目录')
-      : 'Kiro 通知 · 最近记录数 / 打开控制菜单';
-    if (target && !active.length) bar.text = '$(warning) Kiro SSH';
+    bar.text = muted
+      ? '$(bell-slash) Kiro'
+      : target && !active.length
+        ? '$(warning) Kiro SSH'
+        : '$(bell) Kiro';
+    bar.tooltip =
+      (muted ? '已暂停 · ' : '') +
+      (target
+        ? 'SSH · ' + target.alias + ' · ' + (active[0]?.info || '请设置远程会话目录')
+        : 'Kiro 通知 · 打开菜单');
     bar.accessibilityInformation = {
       label:
         'Kiro 通知' +
@@ -162,43 +227,39 @@ function attach(v, context, base, opts = {}) {
         ' 条事件' +
         (target ? '，SSH ' + target.alias : ''),
     };
-    if ((active.length || target || crew) && config().get('statusBar', true)) bar.show();
+    if (active.length || target || crew) bar.show();
     else bar.hide();
   }
-  function label(item) {
-    const title = config().get('showTitle', true) ? clean(item.title, 65) : '';
-    return (title ? '「' + title + '」 ' : '') + '#' + item.id.slice(-6);
+  function label(x) {
+    const title = titles() ? clean(x.title, 65) : '';
+    return eventIcon(x) + ' ' + (title || '#' + x.id.slice(-6));
   }
-  function heading(x) {
-    let tag = x.crew
-      ? '有新回复'
-      : x.generic
-        ? '等待操作'
-        : clean(config().get(x.kind + '.label', labels[x.kind]), 24);
-    if ([3, 4].includes(v.window.activeColorTheme?.kind) && tag === labels[x.kind])
-      tag = tag.replace(/^[^一-龥]+/u, '');
-    return (x.host ? 'SSH ' + x.host + ' · ' : '') + clean(x.project, 40) + (tag ? ' | ' + tag : '');
+  function source(x) {
+    return [clean(x.project, 40), x.host ? 'SSH ' + clean(x.host, 32) : ''].filter(Boolean).join(' · ');
+  }
+  function messageFor(x) {
+    return [label(x), source(x)].filter(Boolean).join(' · ');
   }
   function show(item) {
     if (disposed) return;
     const ticket = gen;
     // Only keep a title, ID and event metadata. Do not retain question or reply previews.
     const { detail, ...entry } = item;
+    if (!titles()) entry.title = '';
     history.unshift(entry);
     if (history.length > 50) history.pop();
     render();
     const cfg = config();
     const d = decision(entry, cfg, v.window.state.focused, muted);
     log(entry.kind + ' popup=' + d.popup + ' sound=' + d.sound);
-    if (d.sound) play(d.preset);
+    if (d.sound) play('bell');
     if (!d.popup) return;
-    const detailText = cfg.get('showDetail', false) && detail ? ' · ' + clean(detail, 125) : '';
-    const message = heading(entry) + ' · ' + label(entry) + detailText;
-    const actions = buttons(entry);
+    const message = messageFor(entry);
+    const action = primary(entry);
     const notify = entry.kind === 'failed' ? 'showWarningMessage' : 'showInformationMessage';
-    void Promise.resolve(v.window[notify](message, ...actions))
+    void Promise.resolve(v.window[notify](message, action))
       .then((answer) => {
-        if (!actions.includes(answer) || disposed) return;
+        if (answer !== action || disposed) return;
         if (ticket !== gen) {
           void v.window.showWarningMessage('工作区已改变，请从原项目访问该会话。');
           return;
@@ -224,10 +285,8 @@ function attach(v, context, base, opts = {}) {
     }
     const project = folders.length === 1 ? folders[0].name : v.workspace.name || folders[0].name;
     const options = {
-      details: () => config().get('showDetail', false),
-      titles: () => config().get('showTitle', true),
+      titles,
       refresh: render,
-      maxMiB: () => config().get('remoteMaxMiB', 8),
       log,
     };
     const ticket = gen;
@@ -328,22 +387,25 @@ function attach(v, context, base, opts = {}) {
     v.window.setStatusBarMessage(muted ? 'Kiro 通知已暂停，记录继续保留' : 'Kiro 通知已恢复', 2500);
   }
   async function recent() {
-    if (!history.length) return v.window.showInformationMessage('本窗口暂无新的 Kiro 事件。');
-    const ticket = gen;
-    const pick = await v.window.showQuickPick(
-      history.map((x) => ({
-        label: label(x),
-        description: heading(x) + ' · ' + new Date(x.at).toLocaleTimeString(),
-        item: x,
-      })),
-      { placeHolder: '选择一条记录，打开原会话' },
-    );
-    if (pick && ticket === gen && !disposed) {
-      let action = buttons(pick.item)[0];
-      if (cliId(pick.item))
-        action = await v.window.showQuickPick(buttons(pick.item), { placeHolder: '选择打开方式' });
-      if (action && ticket === gen) await navigate(pick.item, action);
+    if (!history.length) {
+      const a = await v.window.showInformationMessage('暂无会话动态。', '测试通知');
+      if (a === '测试通知' && !disposed) await preview();
+      return;
     }
+    const ticket = gen;
+    const choices = history.map((x) => ({
+      label: label(x),
+      description: source(x) + ' · ' + new Date(x.at).toLocaleTimeString(),
+      item: x,
+    }));
+    const pick = await v.window.showQuickPick(choices, { placeHolder: '选择会话' });
+    if (!pick || ticket !== gen || disposed) return;
+    const x = pick.item;
+    let action = primary(x);
+    // The popup always has a single action. History keeps an alternate CLI route.
+    if (cliId(x) && hasEditor())
+      action = await v.window.showQuickPick([action, '用 CLI 恢复'], { placeHolder: '选择打开方式' });
+    if (action && ticket === gen && !disposed) await navigate(x, action);
   }
   async function check() {
     render();
@@ -367,6 +429,7 @@ function attach(v, context, base, opts = {}) {
     if (action === '设置远程会话目录') await remotePath();
   }
   async function preview() {
+    if (config().get('sound', false) && !muted) play('bell');
     const last = history[0];
     const ticket = gen;
     if (!last) {
@@ -377,54 +440,60 @@ function attach(v, context, base, opts = {}) {
       if (answer === '检查监听状态' && !disposed) await check();
       return;
     }
-    const pick = await v.window.showInformationMessage(
-      '测试通知 · ' + heading(last) + ' · ' + label(last),
-      ...buttons(last),
-    );
+    const pick = await v.window.showInformationMessage('测试通知 · ' + messageFor(last), primary(last));
     if (pick && ticket === gen && !disposed) await navigate(last, pick);
   }
-  async function menu() {
+  async function tools() {
+    const ticket = gen;
     const pick = await v.window.showQuickPick(
       [
-        { label: '最近的会话事件', run: recent },
-        { label: muted ? '恢复本窗口提醒' : '暂停本窗口提醒', run: toggle },
-        { label: '检查监听和跳转命令', run: check },
-        { label: '配置项目 Stop Hook', run: hooks },
-        { label: '测试通知与跳转', run: preview },
-        { label: crew ? '关闭本机 Crew 提醒' : '开启本机 Crew 提醒', run: toggleCrew },
-        ...(target ? [{ label: '设置远程会话目录', run: remotePath }] : []),
-        {
-          label: '试听完成提示音',
-          run: () => {
-            play(config().get('completed.sound', 'bell'));
-            output.show(true);
-          },
-        },
-        {
-          label: '打开通知设置',
-          run: () =>
-            v.commands.executeCommand(
-              'workbench.action.openSettings',
-              '@ext:YuanhaoLiu.kiro-turn-notifier',
-            ),
-        },
+        { label: '$(pulse) 监听状态', run: check },
+        { label: '$(bell) 测试通知', run: preview },
+        ...(target
+          ? [{ label: '$(remote) SSH 会话目录', description: target.alias, run: remotePath }]
+          : []),
+        { label: '$(plug) 项目 Stop Hook', run: hooks },
+        { label: '$(comment) 本机 Crew', description: crew ? '已开启' : '已关闭', run: crewMenu },
       ],
-      { placeHolder: 'Kiro Turn Notifier' },
+      { title: '连接与诊断' },
     );
-    return pick?.run();
+    if (!disposed && gen === ticket) return pick?.run();
+  }
+  async function menu() {
+    const ticket = gen;
+    const pick = await v.window.showQuickPick(
+      [
+        { label: '$(history) 最近会话', run: recent },
+        {
+          label: muted ? '$(bell) 恢复提醒' : '$(bell-slash) 暂停提醒',
+          description: '仅当前窗口',
+          run: toggle,
+        },
+        { label: '$(tools) 连接与诊断', run: tools },
+      ],
+      { title: 'Kiro 通知' },
+    );
+    if (!disposed && gen === ticket) return pick?.run();
   }
   context.subscriptions.push(
     output,
     bar,
-    ...Object.entries({ recent, check, menu, toggle, preview, remotePath, toggleCrew, hooks }).map(
-      ([key, fn]) => v.commands.registerCommand('kiroTurn.' + key, fn),
-    ),
+    ...Object.entries({
+      recent,
+      menu,
+      tools,
+      check,
+      toggle,
+      preview,
+      remotePath,
+      toggleCrew,
+      hooks,
+    }).map(([key, fn]) => v.commands.registerCommand('kiroTurn.' + key, fn)),
     ...(v.window.onDidChangeActiveColorTheme ? [v.window.onDidChangeActiveColorTheme(render)] : []),
     v.workspace.onDidChangeWorkspaceFolders(init),
     v.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('kiroTurn.crewHome') && crew) {
-        toggleCrew();
-        toggleCrew();
+      if (e.affectsConfiguration('kiroTurn.hideTitle') && !titles()) {
+        for (const entry of history) entry.title = '';
       }
       if (e.affectsConfiguration('kiroTurn')) render();
     }),
@@ -442,7 +511,15 @@ function attach(v, context, base, opts = {}) {
   init();
   return { active, show, history };
 }
-exports.activate = (context) => {
-  attach(require('vscode'), context, path.join(os.homedir(), '.kiro', 'sessions'));
+exports.activate = async (context) => {
+  const v = require('vscode');
+  let protectTitle = false;
+  try {
+    await importPreferences(v, context);
+  } catch {
+    protectTitle = true;
+    void v.window.showWarningMessage('未能读取旧设置。本次已隐藏会话标题，请检查用户设置并重载窗口。');
+  }
+  attach(v, context, path.join(os.homedir(), '.kiro', 'sessions'), { protectTitle });
 };
-exports.test = { attach, openChat, decision, labels };
+exports.test = { attach, openChat, decision, icons, eventIcon, importPreferences };

@@ -1,3 +1,15 @@
+# Kiro Turn Notifier 1.0.1 · A 版评审
+
+[使用说明](README.md) · [下载评审版 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/review/compact-a/YuanhaoLiu.kiro-turn-notifier-1.0.1.vsix)
+
+提交包 SHA-256 为 `d2ec4de519ec620d132132e4f7f54a7f729e45d8652ed8150a1f52a84000bb89`。
+
+- 从评审包清单核对三项标准用户设置和三项命令面板入口。运行时保留原有快捷键可用的命令 ID。
+- Linux x64 隔离环境中，Kiro IDE 1.4.154、1.7.2 和 VS Code 1.147.0 均已从商店版 1.0.0 升级至评审包 1.0.1。比对已安装的脚本、图标与配置，三个编辑器内置 Node 运行时各通过 83 项测试。
+- 通过模拟编辑器 API 验证单按钮通知、无重复状态文字、图标、后台模式、标题隐藏、旧偏好迁移、SSH、CLI、Crew 和 Hook。未在实际图形会话中检查所有平台的字体及跳转落点。
+
+---
+
 # Kiro Turn Notifier 1.0.0 · 商店版
 
 [使用说明](README.md) · [下载商店版 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.0.0.vsix)

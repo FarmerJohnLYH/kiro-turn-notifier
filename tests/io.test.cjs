@@ -161,15 +161,23 @@ test('ignore symlinks to other sessions', async (t) => {
 });
 function host(t, settings = {}, remote = false) {
   const base = tmp(t),
-    ctx = { subscriptions: [] },
+    ctx = {
+      subscriptions: [],
+      globalState: {
+        get: (k) => settings[k],
+        update: async (k, x) => {
+          settings[k] = x;
+        },
+      },
+    },
     logs = [],
     calls = [],
     cmd = {},
     popup = [],
     sounds = [],
     noop = { dispose() {} };
-  const notify = (message, button) =>
-    new Promise((resolve) => popup.push({ message, click: () => resolve(button) }));
+  const notify = (message, ...buttons) =>
+    new Promise((resolve) => popup.push({ message, buttons, click: () => resolve(buttons[0]) }));
   let changed;
   const v = {
     env: { remoteName: remote ? 'ssh-remote' : undefined },
@@ -237,14 +245,16 @@ test('history limited to 50 entries; dismissed popup can open via picker', async
   a.equal(calls[0][1], 'sess_12');
 });
 test('settings, sound routing, muted history and metadata-only logs', async (t) => {
-  const s = { 'completed.level': 'both', showTitle: false };
+  const s = { sound: true, hideTitle: true };
   const { api, cmd, popup, sounds, logs } = host(t, s);
   api.show(item(1));
   a.ok(!popup[0].message.includes('标题'));
   a.ok(!popup[0].message.includes('机密'));
   s.showDetail = true;
   api.show(item(2));
-  a.ok(popup[1].message.includes('机密'));
+  a.ok(!popup[1].message.includes('机密'));
+  a.equal(popup[1].message, '✅ #sess_2 · Audio');
+  a.ok(!JSON.stringify(api.history).includes('标题'));
   cmd['kiroTurn.toggle']();
   api.show(item(3));
   a.equal(sounds.length, 2);
@@ -366,9 +376,17 @@ test('cross-turn duplicates, invalid rows and arbitrary write boundaries, 500 tu
 test('config manifest and runtime command names agree', (t) => {
   const { cmd } = host(t);
   const pkg = require('../extension/package.json');
-  a.deepEqual(Object.keys(cmd).sort(), pkg.contributes.commands.map((c) => c.command).sort());
+  const exposed = pkg.contributes.commands.map((c) => c.command).sort();
+  a.deepEqual(exposed, ['kiroTurn.menu', 'kiroTurn.recent', 'kiroTurn.tools']);
+  a.ok(exposed.every((k) => typeof cmd[k] === 'function'));
   a.equal(pkg.publisher + '.' + pkg.name, 'YuanhaoLiu.kiro-turn-notifier');
-  a.equal(pkg.contributes.configuration.properties['kiroTurn.showDetail'].default, false);
+  const props = pkg.contributes.configuration.properties;
+  a.deepEqual(Object.fromEntries(Object.entries(props).map(([k, v]) => [k, v.default])), {
+    'kiroTurn.completion': 'always',
+    'kiroTurn.sound': false,
+    'kiroTurn.hideTitle': false,
+  });
+  a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history']);
 });
 test('busy scan coalesces changes, no overlapping duplicate reads', async (t) => {
   const { file, listener, received } = await fixture(t);
@@ -391,7 +409,8 @@ test('full path through active host with turn metadata and pending question', as
     ),
   );
   await api.active[0].scan();
-  a.match(popup[0].message, /等你回答.*下一步/);
+  a.equal(popup[0].message, '❓ 音频 sess_Q · Audio');
+  a.deepEqual(popup[0].buttons, ['去回答']);
   fs.appendFileSync(
     f,
     line('r', { toolCallId: 'q' }, 'interaction_resolved') +
@@ -399,16 +418,76 @@ test('full path through active host with turn metadata and pending question', as
       line('e'),
   );
   await api.active[0].scan();
-  a.match(popup[1].message, /已完成.*全部通过/);
+  a.equal(popup[1].message, '✅ 音频 sess_Q · Audio');
   a.ok(!popup[1].message.includes('分析完成'));
 });
-test('status menu opens extension settings and previews configured sound', async (t) => {
-  const { cmd, v, sounds, calls } = host(t, { 'completed.sound': 'prompt' });
+test('only three top-level menu actions, native settings only', async (t) => {
+  const { cmd, v, calls } = host(t);
+  const picks = [];
+  v.window.showQuickPick = async (items) => {
+    picks.push(items.map((x) => x.label));
+    return undefined;
+  };
   await cmd['kiroTurn.menu']();
-  a.deepEqual(calls[0], ['workbench.action.openSettings', '@ext:YuanhaoLiu.kiro-turn-notifier']);
-  v.window.showQuickPick = async (opts) => opts.find((x) => x.label.includes('试听'));
+  cmd['kiroTurn.toggle']();
   await cmd['kiroTurn.menu']();
-  a.deepEqual(sounds, ['prompt']);
+  await cmd['kiroTurn.tools']();
+  a.deepEqual(picks[0], ['$(history) 最近会话', '$(bell-slash) 暂停提醒', '$(tools) 连接与诊断']);
+  a.equal(picks[1][1], '$(bell) 恢复提醒');
+  a.ok(!JSON.stringify(picks).includes('通知设置'));
+  a.equal(calls.length, 0);
+});
+test('distinct icons, no redundant event text, one explicit action per popup', async (t) => {
+  const { api, popup, cmd, v } = host(t);
+  for (const [kind, icon, button, extra] of [
+    ['completed', '✅', '打开会话'],
+    ['approval', '🔐', '查看请求'],
+    ['question', '❓', '去回答'],
+    ['failed', '⚠️', '查看会话'],
+    ['ended', '⏹️', '打开会话'],
+    ['ended', '💬', '打开 Crew', { crew: true }],
+    ['approval', '⏳', '查看会话', { generic: true }],
+  ]) {
+    api.show({ ...item(1), kind, ...extra });
+    const p = popup.at(-1);
+    a.equal(p.message, icon + ' 标题1 · Audio');
+    a.deepEqual(p.buttons, [button]);
+  }
+  for (const kind of ['cancelled', 'subagent']) api.show({ ...item(1), kind });
+  a.equal(popup.length, 7);
+  let entries;
+  v.window.showQuickPick = async (a) => {
+    entries = a;
+  };
+  await cmd['kiroTurn.recent']();
+  a.equal(entries.length, 9);
+  a.equal(entries[0].label, '🔀 标题1');
+  a.equal(entries[1].label, '🚫 标题1');
+  for (const x of entries)
+    a.doesNotMatch(
+      x.description,
+      /已完成|待批准|等你回答|本轮结束|已取消|子任务结束|有新回复|等待操作|异常或中止/,
+    );
+});
+test('history-only still allows a user to open the selected session or use CLI', async (t) => {
+  const { api, popup, v, cmd } = host(t, { completion: 'history', sound: true });
+  api.show(item(21));
+  a.equal(popup.length, 0);
+  let args;
+  v.window.createTerminal = (options) => ({
+    show() {
+      args = options.shellArgs;
+    },
+  });
+  v.window.showQuickPick = async (items) => (typeof items[0] === 'string' ? items.at(-1) : items[0]);
+  await cmd['kiroTurn.recent']();
+  a.deepEqual(args, ['chat', '--resume-id', 'sess_21']);
+});
+test('test notification plays sound only when configured and does not add history', async (t) => {
+  const { api, cmd, sounds } = host(t, { sound: true });
+  void cmd['kiroTurn.preview']();
+  a.deepEqual(sounds, ['bell']);
+  a.equal(api.history.length, 0);
 });
 test('diagnostics reflect installed commands, no conversation text', async (t) => {
   const { cmd, api, popup, logs } = host(t);
@@ -467,4 +546,70 @@ test('session watch limit for 160 folders and recovery when cold session changes
   await l.scan();
   a.equal(seen[0].id, cold);
   a.ok(l.watches.has(cold));
+});
+
+test('import only explicit previous preferences, preserve newer choices and allow reset', async () => {
+  const { importPreferences } = require('../extension/extension').test;
+  const data = new Map(),
+    state = { get: (k) => data.get(k), update: async (k, v) => data.set(k, v) };
+  const make = (values) => ({
+    ConfigurationTarget: { Global: 1 },
+    workspace: {
+      getConfiguration: () => ({
+        inspect: (k) => ({ globalValue: values[k] }),
+        update: async (k, v, target) => {
+          a.equal(target, 1);
+          values[k] = v;
+        },
+      }),
+    },
+  });
+  const values = {
+    showTitle: false,
+    backgroundOnly: true,
+    crewPort: 7777,
+    crewHome: '../bad',
+    completion: 'always',
+  };
+  await importPreferences(make(values), { globalState: state });
+  a.equal(values.hideTitle, true);
+  a.equal(values.completion, 'always');
+  a.deepEqual(data.get('kiroTurn.crew'), { port: 7777 });
+  delete values.hideTitle;
+  await importPreferences(make(values), { globalState: state });
+  a.equal(values.hideTitle, undefined);
+  data.clear();
+  const fresh = {};
+  await importPreferences(make(fresh), { globalState: state });
+  a.deepEqual(fresh, {});
+  data.clear();
+  const quiet = { 'completed.level': 'off', hideTitle: false, showTitle: false };
+  await importPreferences(make(quiet), { globalState: state });
+  a.equal(quiet.completion, 'history');
+  a.equal(quiet.hideTitle, false);
+});
+test('Crew directory and port stay under diagnostics and validate before saving', async (t) => {
+  const state = {};
+  const { v, cmd } = host(t, state);
+  let key = 'port',
+    val = '70000';
+  v.window.showQuickPick = async (opts) =>
+    opts.find((x) => x.key === key || (!x.key && x.label.includes('本机 Crew')));
+  v.window.showInputBox = async () => val;
+  await cmd['kiroTurn.tools']();
+  a.equal(state['kiroTurn.crew'], undefined);
+  val = '5222';
+  await cmd['kiroTurn.tools']();
+  a.equal(state['kiroTurn.crew'].port, 5222);
+  key = 'home';
+  val = '../invalid';
+  await cmd['kiroTurn.tools']();
+  a.equal(state['kiroTurn.crew'].home, undefined);
+  val = path.resolve('crew-test');
+  await cmd['kiroTurn.tools']();
+  a.deepEqual(state['kiroTurn.crew'], { port: 5222, home: val });
+  key = 'port';
+  val = '';
+  await cmd['kiroTurn.tools']();
+  a.equal(state['kiroTurn.crew'].port, 5476);
 });

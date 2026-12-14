@@ -3,7 +3,7 @@
   "publisher": "YuanhaoLiu",
   "displayName": "Kiro Turn Notifier",
   "description": "在 Kiro IDE 和 VS Code 提醒 Kiro 会话进度，支持本机、Remote SSH、Stop Hook 和 Crew 聊天。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -28,310 +28,56 @@
   "contributes": {
     "commands": [
       {
-        "command": "kiroTurn.recent",
-        "title": "Kiro Turn Notifier: 最近的会话事件"
-      },
-      {
-        "command": "kiroTurn.check",
-        "title": "Kiro Turn Notifier: 检查监听状态"
-      },
-      {
         "command": "kiroTurn.menu",
         "title": "Kiro Turn Notifier: 通知菜单"
       },
       {
-        "command": "kiroTurn.toggle",
-        "title": "Kiro Turn Notifier: 暂停或恢复本窗口提醒"
+        "command": "kiroTurn.recent",
+        "title": "Kiro Turn Notifier: 最近会话"
       },
       {
-        "command": "kiroTurn.preview",
-        "title": "Kiro Turn Notifier: 测试通知与跳转"
-      },
-      {
-        "command": "kiroTurn.remotePath",
-        "title": "Kiro Turn Notifier: 设置远程会话目录"
-      },
-      {
-        "command": "kiroTurn.toggleCrew",
-        "title": "Kiro Turn Notifier: 开启或关闭本机 Crew 提醒"
-      },
-      {
-        "command": "kiroTurn.hooks",
-        "title": "Kiro Turn Notifier: 配置项目 Stop Hook"
+        "command": "kiroTurn.tools",
+        "title": "Kiro Turn Notifier: 连接与诊断"
       }
     ],
     "configuration": {
       "title": "Kiro Turn Notifier",
       "properties": {
-        "kiroTurn.backgroundOnly": {
+        "kiroTurn.completion": {
+          "type": "string",
+          "enum": [
+            "always",
+            "background",
+            "history"
+          ],
+          "enumItemLabels": [
+            "始终弹窗",
+            "仅后台弹窗",
+            "仅记录"
+          ],
+          "enumDescriptions": [
+            "每轮结束时弹窗。",
+            "仅在当前编辑器窗口位于后台时弹窗。",
+            "只保留最近会话记录。"
+          ],
+          "default": "always",
+          "scope": "application",
+          "order": 1,
+          "description": "完成提醒。适用于会话结束和 Crew 回复。审批、提问和失败单独提醒。"
+        },
+        "kiroTurn.sound": {
           "type": "boolean",
           "default": false,
-          "description": "窗口在前台时暂停所有弹窗和声音。",
-          "scope": "application"
+          "scope": "application",
+          "order": 2,
+          "description": "弹窗时播放本机提示音。"
         },
-        "kiroTurn.showTitle": {
-          "type": "boolean",
-          "default": true,
-          "description": "在通知中显示会话标题。关闭后仅显示项目名及会话短 ID。",
-          "scope": "application"
-        },
-        "kiroTurn.showDetail": {
+        "kiroTurn.hideTitle": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "description": "预览回复最后一句、审批或问题内容，可能显示项目敏感信息。"
-        },
-        "kiroTurn.statusBar": {
-          "type": "boolean",
-          "default": true,
-          "scope": "application",
-          "description": "在状态栏显示菜单入口及最近事件数。"
-        },
-        "kiroTurn.minSeconds": {
-          "type": "number",
-          "default": 0,
-          "minimum": 0,
-          "maximum": 86400,
-          "scope": "application",
-          "description": "仅提醒达到指定秒数的已完成或结束轮次。未知时长和人工交互正常提醒。"
-        },
-        "kiroTurn.completed.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "✅ 已完成",
-          "description": "完成的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.completed.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "popup",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "完成提醒方式。也适用于未知原因结束的轮次。"
-        },
-        "kiroTurn.completed.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "bell",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "完成的系统提示音。"
-        },
-        "kiroTurn.ended.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "本轮结束",
-          "description": "结束原因未知的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.approval.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "🔔 待批准",
-          "description": "请求授权的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.approval.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "popup",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "请求授权提醒方式。"
-        },
-        "kiroTurn.approval.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "prompt",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "请求授权的系统提示音。"
-        },
-        "kiroTurn.question.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "❓ 等你回答",
-          "description": "提问的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.question.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "popup",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "提问提醒方式。"
-        },
-        "kiroTurn.question.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "prompt",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "提问的系统提示音。"
-        },
-        "kiroTurn.failed.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "⚠️ 异常或中止",
-          "description": "异常或中止的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.failed.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "popup",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "异常或中止提醒方式。"
-        },
-        "kiroTurn.failed.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "warning",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "异常或中止的系统提示音。"
-        },
-        "kiroTurn.cancelled.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "已取消",
-          "description": "用户取消的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.cancelled.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "off",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "用户取消提醒方式。"
-        },
-        "kiroTurn.cancelled.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "bell",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "用户取消的系统提示音。"
-        },
-        "kiroTurn.subagent.label": {
-          "type": "string",
-          "scope": "application",
-          "default": "子任务结束",
-          "description": "子任务结束的标题标记，最多显示 24 个字符。"
-        },
-        "kiroTurn.subagent.level": {
-          "type": "string",
-          "scope": "application",
-          "default": "off",
-          "enum": [
-            "popup",
-            "sound",
-            "both",
-            "off"
-          ],
-          "enumDescriptions": [
-            "IDE 弹窗",
-            "系统提示音",
-            "弹窗与提示音",
-            "仅记入最近列表"
-          ],
-          "description": "子任务结束提醒方式。"
-        },
-        "kiroTurn.subagent.sound": {
-          "type": "string",
-          "scope": "application",
-          "default": "bell",
-          "enum": [
-            "bell",
-            "prompt",
-            "warning"
-          ],
-          "description": "子任务结束的系统提示音。"
-        },
-        "kiroTurn.remoteMaxMiB": {
-          "type": "number",
-          "default": 8,
-          "minimum": 0.25,
-          "maximum": 64,
-          "scope": "application",
-          "description": "SSH 单个会话日志读取上限（MiB）。超限后仅根据会话状态变化提醒，可能合并或漏掉短轮次。"
-        },
-        "kiroTurn.crewPort": {
-          "type": "integer",
-          "default": 5476,
-          "minimum": 1,
-          "maximum": 65535,
-          "scope": "application",
-          "description": "本机 Crew Dashboard 的端口。仅在点击打开 Crew 时使用。"
-        },
-        "kiroTurn.crewHome": {
-          "type": "string",
-          "default": "",
-          "scope": "application",
-          "description": "本机 Kiro Crew 数据目录的绝对路径，包含 sessions 子目录。留空使用默认路径。"
+          "order": 3,
+          "description": "隐藏通知和最近会话中的标题，改用会话短编号。"
         }
       }
     }

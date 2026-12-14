@@ -408,7 +408,7 @@ function attached(t) {
   return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme };
 }
 test('native VS Code SSH terminal uses fixed argv and remote cwd; IDE uses session command', async (t) => {
-  const { v, instance, folder, calls, log, put } = attached(t);
+  const { v, instance, folder, calls, log, put, messages } = attached(t);
   const l = instance.active[0];
   await l.busy;
   put(log, end('a'));
@@ -422,15 +422,20 @@ test('native VS Code SSH terminal uses fixed argv and remote cwd; IDE uses sessi
   await l.scan();
   await sleep(1);
   a.deepEqual(calls[1], ['kiroAgent.viewSession', 'sess_A', '会话']);
+  a.deepEqual(
+    messages.map((m) => m.slice(1)),
+    [['用 CLI 恢复'], ['打开会话']],
+  );
+  a.equal(messages[0][0], '✅ 会话 · Work · SSH dev');
 });
-test('theme changes keep native colors and high contrast text; unsafe IDs never reach CLI', async (t) => {
+test('theme changes keep icons, single actions and native colors; unsafe IDs never reach CLI', async (t) => {
   const { v, instance, theme, bar, messages, calls } = attached(t);
   for (const kind of [1, 2, 3, 4]) {
     v.window.activeColorTheme = { kind };
     theme();
     instance.show({ id: 'sess_;echo', kind: 'completed', at: Date.now(), project: 'A' });
     const [text, ...actions] = messages.at(-1);
-    a.equal(text.includes('✅'), kind < 3);
+    a.equal(text, '✅ #_;echo · A');
     a.deepEqual(actions, ['打开会话']);
     a.equal(bar.color, undefined);
     a.ok(bar.accessibilityInformation.label);
