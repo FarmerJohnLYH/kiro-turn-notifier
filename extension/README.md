@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. [下载 kiro-turn-notifier-0.3.0.vsix](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-0.3.0.vsix)。
+1. [下载 kiro-turn-notifier-1.0.0.vsix](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-1.0.0.vsix)。
 2. 在本机桌面编辑器的扩展面板点击 **… → Install from VSIX…**，选择安装包。使用 SSH 时也安装在本机。
 3. 重载窗口，打开受信任的项目。从这个项目开始新一轮对话。默认使用文件监听和每 5 秒一次的轮询，启动前的历史消息不会补发。
 

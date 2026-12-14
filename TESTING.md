@@ -1,4 +1,16 @@
-# Kiro Turn Notifier 0.3.0 · 验证记录
+# Kiro Turn Notifier 1.0.0 · 验证记录
+
+[安装与使用](README.md) · [下载 1.0.0 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-1.0.0.vsix)
+
+安装包 SHA-256 为 `7f676b3e226e8e32128401c857ddf5ed6413305ffc2d6712e101c56e3f4ee616`。
+
+- 新旧 VSIX 解包对比，仅版本清单和使用说明有变化。扩展 ID、图标和所有运行脚本保持不变。
+- 在 Linux x64 上，Kiro IDE 1.4.154、1.7.2 和 VS Code 1.147.0 均已从 0.3.0 升级至 1.0.0。安装后的脚本和图标与源码逐字节一致。
+- 直接对 1.0.0 安装包解出的扩展运行测试，77 项通过，0 项失败，0 项跳过。
+
+---
+
+## 历史版本 · Kiro Turn Notifier 0.3.0 · 验证记录
 
 [安装与使用](README.md) · [下载 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-0.3.0.vsix)
 
