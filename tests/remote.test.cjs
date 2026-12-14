@@ -1,0 +1,479 @@
+'use strict';
+const test = require('node:test'),
+  a = require('node:assert/strict');
+const fs = require('node:fs'),
+  path = require('node:path'),
+  os = require('node:os'),
+  cp = require('node:child_process');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { RemoteListener, sshWindow, remoteUri, validatePath } = require('../extension/remote');
+const { configure, Signals, Merge, definition, digest } = require('../extension/hooks');
+const { CrewListener, crewLink } = require('../extension/crew');
+const { rootKey } = require('../extension/events');
+const { attach, openChat } = require('../extension/extension').test;
+const uri = (p, authority = 'ssh-remote+dev') => ({
+  path: p,
+  authority,
+  scheme: 'vscode-remote',
+  with(opt) {
+    return { ...this, ...opt };
+  },
+});
+const joinPath = (u, ...parts) => u.with({ path: path.posix.join(u.path, ...parts) });
+const err = (code = 'FileNotFound') => Object.assign(new Error(code), { code });
+function mock() {
+  const data = new Map(),
+    watchers = [];
+  const file = (u) => {
+    if (!data.has(u.path)) throw err();
+    return data.get(u.path);
+  };
+  let clock = 0;
+  function put(u, s) {
+    data.set(u.path, {
+      type: s == null ? 2 : 1,
+      mtime: ++clock,
+      size: s == null ? 0 : Buffer.byteLength(s),
+      s,
+    });
+  }
+  const api = {
+    stat: async (u) => file(u),
+    readFile: async (u) => Buffer.from(file(u).s),
+    readDirectory: async (u) => {
+      file(u);
+      return [...data]
+        .filter(([p]) => path.posix.dirname(p) === u.path)
+        .map(([p, x]) => [path.posix.basename(p), x.type]);
+    },
+    writeFile: async (u, b) => put(u, b.toString()),
+    createDirectory: async (u) => put(u),
+    rename: async (x, y) => {
+      a.ok(!data.has(y.path));
+      put(y, file(x).s);
+      data.delete(x.path);
+    },
+    delete: async (u) => data.delete(u.path),
+  };
+  const noop = { dispose() {} };
+  const v = {
+    env: { remoteName: 'ssh-remote' },
+    Uri: { joinPath },
+    FileType: { File: 1, Directory: 2 },
+    RelativePattern: class {},
+    workspace: {
+      isTrusted: true,
+      fs: api,
+      createFileSystemWatcher() {
+        const w = {
+          dispose() {
+            w.dead = true;
+          },
+          onDidCreate(f) {
+            w.create = f;
+            return noop;
+          },
+          onDidChange(f) {
+            w.change = f;
+            return noop;
+          },
+          onDidDelete() {
+            return noop;
+          },
+        };
+        watchers.push(w);
+        return w;
+      },
+    },
+  };
+  const folder = uri('/home/dev/Work');
+  const target = sshWindow(v, [{ uri: folder }]);
+  const root = remoteUri(target, target.auto),
+    dir = joinPath(root, 'sess_A'),
+    log = joinPath(dir, 'messages.jsonl'),
+    meta = joinPath(dir, 'session.json');
+  put(root);
+  put(dir);
+  put(log, '');
+  put(meta, '{"title":"会话"}');
+  const got = [];
+  const r = new RemoteListener(v, root, (e) => got.push(e), { timeout: 40, settle: 5 });
+  return { v, api, put, data, watchers, folder, target, root, dir, log, meta, got, r };
+}
+function end(id) {
+  return (
+    JSON.stringify({ id, payload: { type: 'turn_end', turnId: id, stopReason: 'end_turn' } }) + '\n'
+  );
+}
+test('remote URI keeps Unix case and scopes paths by SSH authority', () => {
+  const { v, folder, target, root } = mock();
+  a.equal(target.key, rootKey(['/home/dev/Work'], false));
+  a.notEqual(target.key, rootKey(['/home/dev/work'], false));
+  a.equal(root.path, '/home/dev/.kiro/sessions/' + target.key);
+  for (const host of ['kiro-ssh+dev', 'ssh-remote+other', 'ssh+ubuntu', 'zygos+local']) {
+    const other = uri('/opt/Work', host);
+    const x = sshWindow(v, [{ uri: other }]);
+    a.ok(x);
+    a.notEqual(x.store, target.store);
+    a.equal(x.auto, undefined);
+    a.equal(remoteUri(x, '/srv/kiro').authority, host);
+    a.equal(sshWindow(v, [{ uri: folder }, { uri: other }]), undefined);
+  }
+  for (const bad of ['/', '../x', '~/test', '/root/../etc', '/tmp\nx']) a.ok(validatePath(bad));
+  a.equal(sshWindow({ env: { remoteName: 'wsl' } }, [{ uri: uri('/opt', 'wsl+ubuntu') }]), undefined);
+});
+test('polling recovers split UTF-8, ignores history and replays no duplicates', async () => {
+  const { r, put, log, got } = mock();
+  const old = end('old'),
+    bytes = Buffer.from(old + end('测试a'));
+  put(log, old);
+  await r.scan();
+  a.equal(r.metrics.bytes, 0);
+  put(log, bytes.subarray(0, Buffer.byteLength(old) + 9));
+  await r.scan();
+  a.equal(got.length, 0);
+  put(log, bytes);
+  await r.scan();
+  await r.scan();
+  a.equal(got.length, 1);
+  a.equal(got[0].title, '会话');
+  a.ok(got[0].ssh);
+  put(log, end('old'));
+  await r.scan();
+  a.equal(got.length, 1);
+});
+test('SSH survives permission loss and hanging provider, preserving offsets', async () => {
+  const { r, api, put, log, got } = mock();
+  await r.scan();
+  const read = api.readDirectory;
+  api.readDirectory = async () => {
+    throw err('NoPermissions');
+  };
+  await r.scan();
+  a.match(r.info, /无权/);
+  api.readDirectory = () => new Promise(() => {});
+  await r.scan();
+  a.ok(r.offline);
+  put(log, end('new'));
+  api.readDirectory = read;
+  await r.scan();
+  a.ok(!r.offline);
+  a.equal(got.length, 1);
+});
+test('events from other hosts ignored and watcher disposed', async () => {
+  const { r, put, watchers, log, got } = mock();
+  await r.scan();
+  r.watch();
+  put(log, end('1'));
+  watchers[0].change(log.with({ authority: 'ssh-remote+other' }));
+  await sleep(15);
+  a.equal(got.length, 0);
+  watchers[0].change(log);
+  watchers[0].change(log);
+  await sleep(30);
+  a.equal(got.length, 1);
+  r.dispose();
+  a.ok(watchers[0].dead);
+});
+test('stop during remote read prevents stale notification', async () => {
+  const { r, put, api, log, got } = mock();
+  await r.scan();
+  put(log, end('a'));
+  api.readFile = async () => {
+    r.dispose();
+    return Buffer.from(end('a'));
+  };
+  await r.scan();
+  a.equal(got.length, 0);
+});
+test('big logs follow status only and skip raw transcript', async () => {
+  const { r, put, meta, api, log, got } = mock();
+  r.options.maxMiB = () => 0.25;
+  put(log, 'X'.repeat(300000));
+  const read = api.readFile;
+  api.readFile = async (u) => {
+    a.notEqual(u.path, log.path);
+    return read(u);
+  };
+  for (const status of ['in_progress', 'waiting_on_user', 'in_progress', 'completed', 'completed']) {
+    put(meta, JSON.stringify({ status }));
+    await r.scan();
+  }
+  a.deepEqual(
+    got.map((x) => x.kind),
+    ['approval', 'completed'],
+  );
+  a.ok(got[0].generic);
+  a.ok(r.metrics.bytes < 1000);
+});
+test('missing dir later appears, polling with no watcher still delivers', async () => {
+  const { r, root, data, put, log, got, v } = mock();
+  data.delete(root.path);
+  delete v.workspace.createFileSystemWatcher;
+  await r.scan();
+  a.ok(r.ready);
+  put(root);
+  put(log, end('b'));
+  await r.scan();
+  a.equal(got.length, 1);
+});
+test('remote session switch leaves Kiro cloud source unspecified', async () => {
+  const calls = [];
+  await openChat(
+    {
+      commands: {
+        executeCommand: async (...args) => {
+          calls.push(args);
+          return calls.length > 1;
+        },
+      },
+    },
+    { ssh: true, id: 'sess_X' },
+  );
+  a.deepEqual(calls[1], ['kiroAgent.sessions.switch', 'sess_X']);
+});
+test('hook install is idempotent, removable and refuses untrusted roots and conflicting files', async () => {
+  const { folder, v, data, put } = mock(),
+    f = joinPath(folder, '.kiro/hooks/kiro-turn-notifier.json');
+  v.workspace.isTrusted = false;
+  await a.rejects(configure(v, folder));
+  v.workspace.isTrusted = true;
+  await configure(v, folder);
+  await configure(v, folder);
+  a.equal(data.get(f.path).s, definition);
+  await configure(v, folder, true);
+  a.ok(!data.has(f.path));
+  put(f, 'user setting');
+  await a.rejects(configure(v, folder));
+  a.equal(data.get(f.path).s, 'user setting');
+});
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro tests '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+test('real Stop command is silent and stores neither answer nor user prompt', async (t) => {
+  const cwd = temp(t),
+    dir = path.join(cwd, '.kiro', 'turn-notifier');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../extension/stop.cjs'), path.join(dir, 'stop.cjs'));
+  const hook = JSON.parse(definition).hooks[0];
+  a.equal(hook.trigger, 'Stop');
+  const run = (x, env = {}) =>
+    cp.execFileSync('node', [hook.action.command.split(' ')[1]], {
+      cwd,
+      input: JSON.stringify(x),
+      encoding: 'utf8',
+      env: { ...process.env, KIRO_SESSION_ID: '', ...env },
+    });
+  a.equal(
+    run({ session_id: 'sess_1', turn_id: 'T', last_assistant_message: 'secret', prompt: 'private' }),
+    '',
+  );
+  run({ sessionId: '../bad' });
+  run({ session_id: 'sess_2', agent_id: 'worker' });
+  run({}, { KIRO_SESSION_ID: 'sess_3' });
+  const names = fs.readdirSync(path.join(dir, 'signals'));
+  a.equal(names.length, 2);
+  a.ok(names.some((n) => n.endsWith(digest('T') + '-sess_1.done')));
+  for (const n of names) {
+    a.doesNotMatch(n, /secret|private/);
+    a.equal(fs.statSync(path.join(dir, 'signals', n)).size, 0);
+  }
+});
+test('Stop signal baseline, retries, duplicate events and hostile marker names', async () => {
+  const { v, folder, put, api } = mock(),
+    got = [],
+    h = new Signals(v, folder, (e) => got.push(e));
+  put(h.dir);
+  const mark = (i) => joinPath(h.dir, '173234567890' + i + '-abcdef123456-x-sess_A.done');
+  put(mark(1), '');
+  await h.scan();
+  const old = api.readDirectory;
+  api.readDirectory = () => {
+    throw err('Unavailable');
+  };
+  await h.scan();
+  api.readDirectory = old;
+  put(mark(2), '');
+  put(joinPath(h.dir, 'spoof.done'), '');
+  await h.scan();
+  await h.scan();
+  a.equal(got.length, 1);
+  a.equal(got[0].id, 'sess_A');
+  h.dispose();
+});
+test('Stop paired with logs in either order, including late SSH delivery and rapid turns', async () => {
+  const got = [],
+    m = new Merge((x) => got.push(x), 10),
+    log = (turnId) => ({ turnId, id: 'abc', at: 10000, kind: 'completed' });
+  const stop = (k) => ({ ...log(k), kind: 'ended', hook: true, key: digest(k) });
+  m.add(stop('A'));
+  m.add(log('A'));
+  m.add(log('B'));
+  m.add(stop('B'));
+  m.add(stop('C'));
+  m.add(stop('C'));
+  await sleep(20);
+  m.add(log('C'));
+  m.add(log('D'));
+  m.add(stop());
+  m.add(log('E'));
+  a.deepEqual(
+    got.map((e) => e.turnId),
+    ['A', 'B', 'C', 'D', 'E'],
+  );
+  a.ok(got[2].hook);
+  a.ok(!got[0].hook);
+  m.add(stop('F'));
+  m.dispose();
+  await sleep(20);
+  a.equal(got.length, 5);
+});
+test('Crew handles 300 old replies, rewritten files, streaming and privacy', async (t) => {
+  const dir = temp(t),
+    file = path.join(dir, 'dashboard_chat-2-12345.jsonl'),
+    got = [];
+  const l = new CrewListener(dir, (x) => got.push(x));
+  const write = () => fs.writeFileSync(file, lines.map((x) => JSON.stringify(x)).join('\n'));
+  const lines = [
+    { _type: 'metadata', title: 'hello' },
+    ...Array.from({ length: 300 }, (_, i) => ({
+      role: 'assistant',
+      content: 'old' + i,
+      ts: 1700000000 + i,
+    })),
+  ];
+  write();
+  await l.scan();
+  lines.push({ role: 'assistant', content: 'private', streaming: true });
+  write();
+  await l.scan();
+  a.equal(got.length, 0);
+  lines.at(-1).streaming = false;
+  write();
+  await l.scan();
+  lines.push({ role: 'user', content: 'more' });
+  write();
+  await l.scan();
+  a.equal(got.length, 1);
+  a.equal(got[0].title, 'hello');
+  a.equal(got[0].detail, '');
+  a.equal(crewLink(got[0].id, 5476), 'http://localhost:5476/chat?sid=chat-2-12345');
+  a.equal(crewLink('chat-1-2&next=evil', 5476), undefined);
+  a.equal(crewLink('chat-1-2', 65536), undefined);
+  l.dispose();
+});
+function attached(t) {
+  const { v, folder, root, log, put, watchers } = mock(),
+    ctx = { subscriptions: [], globalState: new Map() },
+    cmd = {},
+    calls = [],
+    messages = [],
+    noop = { dispose() {} };
+  const bar = { ...noop, show() {}, hide() {} };
+  let theme;
+  Object.assign(v.workspace, {
+    workspaceFolders: [{ uri: folder, name: 'Work' }],
+    getConfiguration: () => ({ get: (k, d) => d }),
+    onDidChangeConfiguration: () => noop,
+    onDidChangeWorkspaceFolders: () => noop,
+  });
+  v.extensions = { getExtension: () => undefined };
+  v.env.appName = 'Visual Studio Code';
+  v.StatusBarAlignment = { Right: 2 };
+  v.commands = {
+    registerCommand: (k, f) => {
+      cmd[k] = f;
+      return noop;
+    },
+    executeCommand: (...args) => calls.push(args),
+  };
+  v.window = {
+    state: { focused: true },
+    createOutputChannel: () => ({ ...noop, appendLine() {} }),
+    createStatusBarItem: () => bar,
+    showInformationMessage: async (msg, ...opts) => {
+      messages.push([msg, ...opts]);
+      return opts[0];
+    },
+    createTerminal: (opts) => ({ show: () => calls.push(opts) }),
+    onDidChangeActiveColorTheme: (fn) => {
+      theme = fn;
+      return noop;
+    },
+  };
+  const instance = attach(v, ctx, '/unused');
+  t.after(() => ctx.subscriptions.forEach((s) => s.dispose()));
+  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme };
+}
+test('native VS Code SSH terminal uses fixed argv and remote cwd; IDE uses session command', async (t) => {
+  const { v, instance, folder, calls, log, put } = attached(t);
+  const l = instance.active[0];
+  await l.busy;
+  put(log, end('a'));
+  await l.scan();
+  await sleep(1);
+  a.equal(calls[0].shellPath, 'kiro-cli');
+  a.deepEqual(calls[0].shellArgs, ['chat', '--resume-id', 'sess_A']);
+  a.equal(calls[0].cwd, folder);
+  v.env.appName = 'Kiro';
+  put(log, end('a') + end('b'));
+  await l.scan();
+  await sleep(1);
+  a.deepEqual(calls[1], ['kiroAgent.viewSession', 'sess_A', '会话']);
+});
+test('theme changes keep native colors and high contrast text; unsafe IDs never reach CLI', async (t) => {
+  const { v, instance, theme, bar, messages, calls } = attached(t);
+  for (const kind of [1, 2, 3, 4]) {
+    v.window.activeColorTheme = { kind };
+    theme();
+    instance.show({ id: 'sess_;echo', kind: 'completed', at: Date.now(), project: 'A' });
+    const [text, ...actions] = messages.at(-1);
+    a.equal(text.includes('✅'), kind < 3);
+    a.deepEqual(actions, ['打开会话']);
+    a.equal(bar.color, undefined);
+    a.ok(bar.accessibilityInformation.label);
+  }
+  await sleep(1);
+  a.ok(calls.every((c) => !c.shellPath));
+});
+test('SSH Windows drive and macOS home paths use server conventions', () => {
+  const { v } = mock();
+  const target = sshWindow(v, [{ uri: uri('/C:/Users/Dev/App') }]);
+  a.equal(target.key, rootKey(['C:/Users/Dev/App'], true));
+  a.equal(target.auto, '/C:/Users/Dev/.kiro/sessions');
+  a.equal(sshWindow(v, [{ uri: uri('/Users/dev/Code') }]).auto, '/Users/dev/.kiro/sessions');
+});
+test('an unreadable session does not block another session', async () => {
+  const { r, root, put, api, log, got } = mock();
+  put(joinPath(root, 'sess_other'));
+  const stat = api.stat;
+  api.stat = async (u) => {
+    if (u.path.includes('sess_other')) throw err('NoPermissions');
+    return stat(u);
+  };
+  await r.scan();
+  put(log, end('ok'));
+  await r.scan();
+  a.equal(got.length, 1);
+  a.match(r.info, /无权读取/);
+});
+test('SSH host receives one click target from Stop, watcher and polling', async (t) => {
+  const { v, instance, log, folder, put, watchers, calls, messages } = attached(t);
+  await instance.active[0].busy;
+  await sleep(1);
+  const signal = joinPath(folder, '.kiro/turn-notifier/signals');
+  put(signal);
+  put(joinPath(signal, Date.now() + '-123456abcdef-x-sess_A.done'), '');
+  put(log, end('round1'));
+  watchers[0].create();
+  watchers[1].change(log);
+  await sleep(50);
+  await instance.active[0].scan();
+  await sleep(10);
+  a.equal(messages.length, 1);
+  a.equal(calls.length, 1);
+  a.equal(instance.history.length, 1);
+  a.equal(instance.history[0].kind, 'completed');
+});

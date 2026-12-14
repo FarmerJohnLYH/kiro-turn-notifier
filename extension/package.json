@@ -2,8 +2,8 @@
   "name": "kiro-turn-notifier",
   "publisher": "local-preview",
   "displayName": "Kiro Turn Notifier",
-  "description": "Kiro IDE 1.x 会话通知。完成、审批与提问分开提醒，点击回到对应会话。",
-  "version": "0.2.1",
+  "description": "在 Kiro IDE 和 VS Code 提醒 Kiro 会话进度，支持本机、Remote SSH、Stop Hook 和 Crew 聊天。",
+  "version": "0.3.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -46,6 +46,18 @@
       {
         "command": "kiroTurn.preview",
         "title": "Kiro Turn Notifier: 测试通知与跳转"
+      },
+      {
+        "command": "kiroTurn.remotePath",
+        "title": "Kiro Turn Notifier: 设置远程会话目录"
+      },
+      {
+        "command": "kiroTurn.toggleCrew",
+        "title": "Kiro Turn Notifier: 开启或关闭本机 Crew 提醒"
+      },
+      {
+        "command": "kiroTurn.hooks",
+        "title": "Kiro Turn Notifier: 配置项目 Stop Hook"
       }
     ],
     "configuration": {
@@ -298,6 +310,28 @@
             "warning"
           ],
           "description": "子任务结束的系统提示音。"
+        },
+        "kiroTurn.remoteMaxMiB": {
+          "type": "number",
+          "default": 8,
+          "minimum": 0.25,
+          "maximum": 64,
+          "scope": "application",
+          "description": "SSH 单个会话日志读取上限（MiB）。超限后仅根据会话状态变化提醒，可能合并或漏掉短轮次。"
+        },
+        "kiroTurn.crewPort": {
+          "type": "integer",
+          "default": 5476,
+          "minimum": 1,
+          "maximum": 65535,
+          "scope": "application",
+          "description": "本机 Crew Dashboard 的端口。仅在点击打开 Crew 时使用。"
+        },
+        "kiroTurn.crewHome": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "本机 Kiro Crew 数据目录的绝对路径，包含 sessions 子目录。留空使用默认路径。"
         }
       }
     }
@@ -310,7 +344,11 @@
     "sound.js",
     "README.md",
     "LICENSE",
-    "icon.png"
+    "icon.png",
+    "remote.js",
+    "crew.js",
+    "hooks.js",
+    "stop.cjs"
   ],
   "repository": {
     "type": "git",

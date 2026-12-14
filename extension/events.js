@@ -131,6 +131,7 @@ class Events {
           kind,
           at,
           duration,
+          turnId: p.turnId || this.turn,
           detail: details ? (kind === 'failed' ? clean(p.stopReason) : valid ? this.detail : '') : '',
         });
         if (valid) this.begin();

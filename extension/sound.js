@@ -34,6 +34,18 @@ function makeSound(log, run = execFile, platform = process.platform) {
       log('没有可用的提示音播放器');
       return;
     }
+    if (platform === 'linux' && run === execFile) {
+      const exists = require('node:fs').existsSync;
+      if (!exists(cmd[0]) && exists('/usr/bin/pw-play')) cmd[0] = '/usr/bin/pw-play';
+      if (!exists(cmd[1][0])) {
+        const fallback = [
+          '/usr/share/sounds/freedesktop/stereo/bell.oga',
+          '/usr/share/sounds/Yaru/stereo/bell.oga',
+          '/usr/share/sounds/ubuntu/stereo/message.ogg',
+        ].find((x) => exists(x));
+        if (fallback) cmd[1][0] = fallback;
+      }
+    }
     last = Date.now();
     run(cmd[0], cmd[1], { timeout: 4000, windowsHide: true, shell: false, maxBuffer: 4096 }, (err) => {
       if (err) log('提示音播放失败 ' + String(err.code ?? 'unknown'));

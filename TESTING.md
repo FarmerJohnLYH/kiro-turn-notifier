@@ -1,4 +1,41 @@
-# Kiro Turn Notifier 0.2.1 · 测试报告
+# Kiro Turn Notifier 0.3.0 · 验证记录
+
+[安装与使用](README.md) · [下载 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-0.3.0.vsix)
+
+安装包 SHA-256 为 `fd7b7d6ff3ec16e752280273657652391ffdd2ce20243c53e8a959f38e174736`。
+
+## 实测范围
+
+| 环境 | 结果 |
+| --- | --- |
+| Debian 13 x64，Node 24.24.0 | 77 项通过。Node 测试覆盖率报告中扩展代码行覆盖 90.66%，分支覆盖 85.12%。单独进程执行的 Stop 脚本不计入这两个比例。 |
+| Kiro IDE 1.4.154 和 1.7.2，VS Code 1.147.0，Linux x64 | 分别用编辑器 CLI 从 0.2.1 升级至 0.3.0 并列出版本。逐字节比较运行脚本和图标，忽略安装器添加的 __metadata 后清单一致。三套 Electron 内置 Node 运行时各通过 77 项测试。 |
+| Kiro for VS Code 1.7.25 | 在 VS Code 的隔离配置中与通知扩展同时安装成功。 |
+| Kiro CLI 3.10.2 | 从官方发行包校验 SHA-256 并运行帮助，确认支持 chat --resume-id。未登录账号，未恢复真实对话。 |
+| OpenSSH / SFTP | Linux 本机回环，独立临时服务只读。用 SFTP 实现测试用的 workspace.fs 适配器。启动跳过旧消息，新增一条后模拟连接失败，恢复时在两个会话中各补到一条，重复的 Hook 被合并，共计 3 条。未启动真实编辑器 SSH 图形窗口。 |
+| Stop Hook | 真实 Node 子进程读取合成输入，检查空标记、隐私过滤和无标准输出。配置、触发顺序和跨来源合并使用模拟的编辑器 API。 |
+| Crew 和主题 | 测试合成 Dashboard 日志 300 条历史回复、重写、流式过滤和链接校验。模拟切换亮色、暗色、两种高对比度，检查文字与默认颜色。 |
+
+1,000 个本机合成会话共 134,239,000 字节，启动读取 4,096,000 字节，历史提醒 0 条。连续五次空闲扫描没有读取日志内容。热会话十次检测延迟 120–122 毫秒，32 个并发会话均收到事件，耗时约 125 毫秒。这是单次本机记录，不代表网络或桌面弹窗延迟。
+
+## 复跑
+
+在仓库根目录使用 Node 24 执行以下命令。测试使用临时数据，Windows 跳过一项需要符号链接权限的测试。
+
+```sh
+node --test --experimental-test-coverage tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs
+node tests/bench.cjs
+```
+
+## 仍需实机验收
+
+- Windows、macOS、Ubuntu 的桌面弹窗、提示音、主题呈现，以及实际登录后的 IDE、CLI 和 Crew 跳转落点。
+- 在实际 SSH 窗口并行运行两个项目，断开再恢复连接，检查主机标签及单次提醒。编辑器重载会重建基线，不追补关闭期间的消息。
+- 没有轮次 ID 时按同一会话 12 秒内一对一匹配 Hook 与日志。延迟过大或写入顺序异常时仍可能重复或漏报。只有 Hook 时不能判断成败。远端超限日志仅靠状态变化可能漏掉短轮次。
+
+---
+
+## 历史版本 · Kiro Turn Notifier 0.2.1 · 测试报告
 
 **结论**　适合在本地 Kiro 1.x 试用。已验证 Linux 版命令行安装与升级、磁盘事件处理、跳转参数及提醒设置。真实聊天、桌面弹窗、Windows 音效与跳转落点仍需实机确认。安装及设置详见 [使用说明](extension/README.md)。
 

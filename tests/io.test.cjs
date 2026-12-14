@@ -188,7 +188,7 @@ function host(t, settings = {}, remote = false) {
     },
     window: {
       state: { focused: true },
-      showQuickPick: async (arr) => arr.at(-1),
+      showQuickPick: async (arr) => (typeof arr[0] === 'string' ? arr[0] : arr.at(-1)),
       setStatusBarMessage() {},
       showInformationMessage: notify,
       showWarningMessage: notify,
@@ -260,7 +260,7 @@ test('do not open stale notifications after folder change or disposal', async (t
   await sleep(0);
   a.equal(calls.length, 0);
 });
-test('remote and no-folder windows stay quiet', (t) => {
+test('mismatched remote name with local URI and no-folder windows stay quiet', (t) => {
   const { v, changed, api } = host(t, {}, true);
   a.equal(api.active.length, 0);
   v.env.remoteName = undefined;
