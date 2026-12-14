@@ -1,0 +1,80 @@
+✔ Windows paths normalized (2.429172ms)
+✔ Windows UNC and drive root (0.321767ms)
+✔ POSIX case sensitive (0.133261ms)
+✔ workspace roots sorted, separated by NUL (0.175595ms)
+✔ approval and user input (2.544977ms)
+✔ already resolved pending is suppressed (0.157508ms)
+✔ already finished pending is suppressed (0.757005ms)
+✔ pending duplicate ticket coalesced (0.143467ms)
+✔ new consent round repeats correctly (0.331451ms)
+✔ does not guess unknown interactions (0.127553ms)
+✔ normal stop, unknown, timeout, cancellation and refusal (1.195167ms)
+✔ event timestamps used for threshold (0.174874ms)
+✔ recovered marker ignored (0.101263ms)
+✔ subexecution and parent do not produce two completions (0.176567ms)
+✔ subagent completion distinguished (0.113291ms)
+✔ duplicate turn identifier with different event IDs (0.096516ms)
+✔ only visible assistant answer used (1.459406ms)
+✔ no previous turn detail carryover (0.246703ms)
+✔ invalid markdown removed and emoji retained (0.139861ms)
+✔ fixed platform commands only (0.644224ms)
+✔ minimum duration only suppresses short completions (0.362358ms)
+✔ event modes, pause, focused and background (0.268687ms)
+✔ all byte split points CRLF + Unicode + valid unterminated tail (1.856226ms)
+✔ invalid records do not poison next record (0.293864ms)
+✔ audio spawn throttled, no shell or message arguments and errors captured (0.452504ms)
+✔ activation ignores history, new session observed once (18.995962ms)
+✔ file replaced atomically with one new event (9.128939ms)
+✔ truncate and rewrite (3.886453ms)
+✔ large burst 1.2 MiB between two completions (62.394695ms)
+✔ skip oversized single line and resume (188.222086ms)
+✔ unreadable metadata falls back to ID (17.645908ms)
+✔ duplicate end coalesced across rescans (11.99808ms)
+✔ resolved and repeated pending on different scans (8.822371ms)
+✔ fallback scan covers missing root at startup (162.23809ms)
+✔ actual filesystem monitor without scheduled polling (394.401474ms)
+✔ same event ID across 120 concurrent sessions, only in main logs (51.458151ms)
+✔ unchanged files cause no transcript rereads (3.503666ms)
+✔ ignore symlinks to other sessions (6.30455ms)
+✔ real files through host mock, reverse click, keep full IDs when suffix identical (46.830691ms)
+✔ history limited to 50 entries; dismissed popup can open via picker (18.224322ms)
+✔ settings, sound routing, muted history and metadata-only logs (0.991599ms)
+✔ do not open stale notifications after folder change or disposal (2.651392ms)
+✔ remote and no-folder windows stay quiet (0.398332ms)
+✔ unsupported main command falls back to sessions.switch (0.240674ms)
+✔ both commands decline and warning is shown (0.256788ms)
+✔ preview offers recent event, without adding to history (0.699497ms)
+✔ suppress stale imported logs, allow new events (3.779509ms)
+✔ title collection can be disabled (1.552677ms)
+✔ 8 MiB read budget yields without losing later turns (194.487721ms)
+✔ cross-turn duplicates, invalid rows and arbitrary write boundaries, 500 turns (92.954734ms)
+✔ config manifest and runtime command names agree (1.139642ms)
+✔ busy scan coalesces changes, no overlapping duplicate reads (314.325553ms)
+✔ full path through active host with turn metadata and pending question (42.814455ms)
+✔ status menu opens extension settings and previews configured sound (1.344522ms)
+✔ diagnostics reflect installed commands, no conversation text (62.418562ms)
+✔ deleted sessions release watches (31.362645ms)
+✔ window without remote support offers diagnostic instead of a fake session (31.332955ms)
+✔ bad workspace path isolated to error metric (1.555381ms)
+✔ session watch limit for 160 folders and recovery when cold session changes (48.894405ms)
+ℹ tests 59
+ℹ suites 0
+ℹ pass 59
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2026.514616
+ℹ start of coverage report
+ℹ --------------------------------------------------------------
+ℹ file          | line % | branch % | funcs % | uncovered lines
+ℹ --------------------------------------------------------------
+ℹ extension     |        |          |         |
+ℹ  events.js    | 100.00 |    90.43 |  100.00 |
+ℹ  extension.js |  99.13 |    89.11 |   90.63 | 215 229
+ℹ  listener.js  |  97.99 |    90.91 |   92.00 | 94-95 98-99 153
+ℹ  sound.js     | 100.00 |    94.12 |  100.00 |
+ℹ --------------------------------------------------------------
+ℹ all files     |  98.96 |    90.41 |   93.15 |
+ℹ --------------------------------------------------------------
+ℹ end of coverage report

@@ -1,0 +1,185 @@
+const test = require('node:test'),
+  a = require('node:assert/strict'),
+  crypto = require('node:crypto');
+const { rootKey, Events, outcome, clean } = require('../extension/events');
+const { rows } = require('../extension/listener');
+const { player } = require('../extension/sound');
+const { decision } = require('../extension/extension').test;
+const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+const start = { type: 'turn_start' },
+  end = { type: 'turn_end', stopReason: 'end_turn' },
+  ask = {
+    type: 'pending_interaction',
+    interactionType: 'user_input',
+    toolCallId: 't',
+    question: '选哪一个？',
+  };
+function run(seq, detail = true) {
+  const state = new Events(),
+    items = [];
+  for (const [i, payload] of seq.entries())
+    state.ingest({ id: 'e' + i, payload }, i, 2000 + i * 500, detail, (e) => items.push(e));
+  state.flush((e) => items.push(e));
+  return items;
+}
+test('Windows paths normalized', () =>
+  a.equal(rootKey(['D:\\Kiro\\Test\\'], true), hash('d:/kiro/test')));
+test('Windows UNC and drive root', () => {
+  a.equal(rootKey(['\\\\Host\\Code\\X'], true), hash('//host/code/x'));
+  a.equal(rootKey(['C:\\'], true), hash('c:/'));
+});
+test('POSIX case sensitive', () => a.notEqual(rootKey(['/Audio'], false), rootKey(['/audio'], false)));
+test('workspace roots sorted, separated by NUL', () =>
+  a.equal(rootKey(['/B/', '/A'], false), hash('/A\0/B')));
+test('approval and user input', () =>
+  a.deepEqual(
+    run([ask, { ...ask, toolCallId: 'b', interactionType: 'tool_approval' }]).map((x) => x.kind),
+    ['question', 'approval'],
+  ));
+test('already resolved pending is suppressed', () =>
+  a.equal(run([ask, { type: 'interaction_resolved', toolCallId: 't' }]).length, 0));
+test('already finished pending is suppressed', () =>
+  a.deepEqual(
+    run([ask, end]).map((x) => x.kind),
+    ['completed'],
+  ));
+test('pending duplicate ticket coalesced', () => a.equal(run([ask, ask]).length, 1));
+test('new consent round repeats correctly', () => {
+  const ev = new Events(),
+    hits = [];
+  for (const i of [1, 1, 2]) {
+    ev.ingest({ id: 'n' + i, payload: { ...ask, consentRound: i } }, 0, 1, true, () => {});
+    ev.flush((e) => hits.push(e));
+  }
+  a.equal(hits.length, 2);
+});
+test('does not guess unknown interactions', () =>
+  a.equal(run([{ ...ask, interactionType: 'other' }]).length, 0));
+test('normal stop, unknown, timeout, cancellation and refusal', () => {
+  for (const [stopReason, kind] of [
+    ['end_turn', 'completed'],
+    ['cancelled', 'cancelled'],
+    ['error', 'failed'],
+    ['max_tokens', 'failed'],
+    ['timeout', 'failed'],
+    ['refusal', 'failed'],
+    ['other', 'ended'],
+    [undefined, 'ended'],
+  ])
+    a.equal(outcome({ stopReason }), kind);
+});
+test('event timestamps used for threshold', () =>
+  a.equal(run([start, { type: 'assistant' }, end])[0].duration, 1000));
+test('recovered marker ignored', () =>
+  a.equal(run([{ ...end, boundarySource: 'recovered' }]).length, 0));
+test('subexecution and parent do not produce two completions', () =>
+  a.deepEqual(
+    run([{ ...end, subExecutionId: 's' }, end]).map((x) => x.kind),
+    ['completed'],
+  ));
+test('subagent completion distinguished', () =>
+  a.equal(run([{ type: 'sub_agent_complete', subSessionId: 's' }])[0].kind, 'subagent'));
+test('duplicate turn identifier with different event IDs', () =>
+  a.equal(
+    run([
+      { ...end, turnId: 't' },
+      { ...end, turnId: 't' },
+    ]).length,
+    1,
+  ));
+test('only visible assistant answer used', () => {
+  const msg = { type: 'assistant', content: '这一轮完成了。测试通过！', operationType: 'Say' };
+  a.equal(
+    run([msg, { ...msg, operationType: 'Reasoning', content: 'private' }, end])[0].detail,
+    '测试通过！',
+  );
+  a.equal(run([msg, end], false)[0].detail, '');
+  a.equal(run([ask], false)[0].detail, '');
+});
+test('no previous turn detail carryover', () =>
+  a.equal(run([{ type: 'assistant', content: 'old' }, end, start, end])[1].detail, ''));
+test('invalid markdown removed and emoji retained', () => {
+  a.equal(clean('⚙️[执行](command:abc)\n'), '⚙️执行(command:abc)');
+  a.equal(clean('✅✅', 1), '✅');
+});
+test('fixed platform commands only', () => {
+  const cmd = player('win32', 'x;Invoke-Expression', 'C:\\Windows');
+  a.match(cmd[0], /System32/);
+  a.ok(!cmd[1].at(-1).includes('Invoke'));
+  a.equal(player('linux', 'warning')[0], '/usr/bin/paplay');
+  a.equal(player('darwin', 'bell')[0], '/usr/bin/afplay');
+  a.equal(player('freebsd', 'bell'), undefined);
+});
+test('minimum duration only suppresses short completions', () => {
+  const cfg = { get: (k, d) => (k === 'minSeconds' ? 3 : d) };
+  for (const [kind, duration, expected] of [
+    ['completed', 2999, false],
+    ['completed', 3000, true],
+    ['ended', undefined, true],
+    ['approval', 1, true],
+    ['failed', 1, true],
+    ['question', 1, true],
+  ])
+    a.equal(decision({ kind, duration }, cfg, false, false).popup, expected);
+});
+test('event modes, pause, focused and background', () => {
+  const cfg = {
+    get: (k, d) =>
+      ({ 'completed.level': 'both', 'approval.level': 'sound', backgroundOnly: true })[k] ?? d,
+  };
+  for (const [kind, focused, mute, pop, sound] of [
+    ['completed', true, false, false, false],
+    ['completed', false, true, false, false],
+    ['completed', false, false, true, true],
+    ['approval', false, false, false, true],
+    ['cancelled', false, false, false, false],
+    ['subagent', false, false, false, false],
+  ]) {
+    const d = decision({ kind }, cfg, focused, mute);
+    a.deepEqual([d.popup, d.sound], [pop, sound]);
+  }
+});
+test('all byte split points CRLF + Unicode + valid unterminated tail', () => {
+  const bytes = Buffer.from(
+    JSON.stringify({ text: '消息🎧' }) + '\r\n' + JSON.stringify({ text: '最后' }),
+  );
+  for (let n = 1; n < bytes.length; n++) {
+    const rec = { tail: Buffer.alloc(0) },
+      out = [];
+    rows(rec, bytes.subarray(0, n), 0, (x) => out.push(x.text));
+    rows(rec, bytes.subarray(n), n, (x) => out.push(x.text));
+    a.deepEqual(out, ['消息🎧', '最后']);
+  }
+});
+test('invalid records do not poison next record', () => {
+  const rec = { tail: Buffer.alloc(0) },
+    out = [];
+  rows(rec, Buffer.from('bad\n\n{"ok":true}\n'), 0, (x) => out.push(x));
+  a.deepEqual(out, [{ ok: true }]);
+});
+test('audio spawn throttled, no shell or message arguments and errors captured', () => {
+  const { makeSound } = require('../extension/sound');
+  const calls = [],
+    errors = [];
+  const play = makeSound(
+    (x) => errors.push(x),
+    (file, args, opts, cb) => {
+      calls.push({ file, args, opts });
+      cb({ code: 'ENOENT' });
+    },
+    'linux',
+  );
+  play('bell');
+  play('warning');
+  a.equal(calls.length, 1);
+  a.equal(calls[0].opts.shell, false);
+  a.match(errors[0], /ENOENT/);
+  makeSound(
+    (x) => errors.push(x),
+    () => {
+      a.fail('unexpected command');
+    },
+    'unsupported',
+  )('bell');
+  a.equal(errors.length, 2);
+});

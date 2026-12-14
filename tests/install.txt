@@ -1,0 +1,14 @@
+1.4.154
+99804468ea9ee7569e61635060aef7a2b729a6af
+x64
+local-preview.kiro-turn-notifier@0.1.0
+Installing extensions...
+Extension 'kiro-turn-notifier-0.2.0.vsix' was successfully installed.
+local-preview.kiro-turn-notifier@0.2.0
+Installing extensions...
+Extension 'kiro-turn-notifier-0.2.0.vsix' was successfully installed.
+local-preview.kiro-turn-notifier@0.2.0
+All installed JavaScript files match the tested source.
+Uninstalling local-preview.kiro-turn-notifier...
+Extension 'local-preview.kiro-turn-notifier' was successfully uninstalled!
+Uninstall verified.

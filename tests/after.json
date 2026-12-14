@@ -1,0 +1,28 @@
+{
+  "node": "v24.24.0",
+  "files": 1000,
+  "totalBytes": 134239000,
+  "startupMs": 148.3,
+  "startupBytes": 4096000,
+  "replayed": 0,
+  "watches": 97,
+  "idle5ScanMs": 158.3,
+  "idle5Bytes": 0,
+  "statsSingle": 1,
+  "detectMs": [
+    121,
+    120,
+    121,
+    120,
+    122,
+    121,
+    122,
+    121,
+    121,
+    120
+  ],
+  "parallel32Ms": 129.2,
+  "parallelSessions": 32,
+  "errors": 0,
+  "total": 42
+}
