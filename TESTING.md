@@ -1,8 +1,12 @@
-# Kiro Turn Notifier 0.2.0 · 测试报告
+# Kiro Turn Notifier 0.2.1 · 测试报告
 
 **结论**　适合在本地 Kiro 1.x 试用。已验证 Linux 版命令行安装与升级、磁盘事件处理、跳转参数及提醒设置。真实聊天、桌面弹窗、Windows 音效与跳转落点仍需实机确认。安装及设置详见 [使用说明](extension/README.md)。
 
-## 交付版本
+## 0.2.1 图标更新
+
+Kiro IDE 1.4.154 Linux x64 已从 0.2.0 升级至 0.2.1。安装目录的图标与仓库中的 PNG 逐字节一致，VSIX 已声明图标及 MIT 许可。运行时 JavaScript 与 0.2.0 完全一致，复跑 59 项测试全部通过。新版 VSIX 的 SHA-256 为 `833f0cff0e205f12858915663bbd8db5f57b7c68c722defe1fe3f8c325a2feb2`。
+
+## 0.2.0 测试基线
 
 - 版本标识为 local-preview.kiro-turn-notifier@0.2.0。沿用原版 ID。安装包由 @vscode/vsce 4.1.1 生成，未签名，未发布。
 - 初次测试包的 SHA-256 为 `18b103eccf8a27c449f4e1d4799837482d72f1bb6565b7cdff28dea7fde6e8e7`。

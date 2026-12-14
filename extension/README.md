@@ -4,7 +4,7 @@ Kiro 完成一轮对话、需要你批准操作或回答问题时，点击 IDE �
 
 ## 安装
 
-1. [下载 kiro-turn-notifier-0.2.0.vsix](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-0.2.0.vsix)。
+1. [下载 kiro-turn-notifier-0.2.1.vsix](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/kiro-turn-notifier-0.2.1.vsix)。
 2. 在 Kiro 中打开扩展面板，点击右上角 **… → Install from VSIX…**，选择下载的文件。
 3. 重载 Kiro 窗口，打开受信任的本地项目，开始聊天。默认开启弹窗，无需配置 Hook。
 

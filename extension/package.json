@@ -3,7 +3,7 @@
   "publisher": "local-preview",
   "displayName": "Kiro Turn Notifier",
   "description": "Kiro IDE 1.x 会话通知。完成、审批与提问分开提醒，点击回到对应会话。",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -309,11 +309,13 @@
     "extension.js",
     "sound.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "icon.png"
   ],
   "repository": {
     "type": "git",
     "url": "https://github.com/FarmerJohnLYH/kiro-turn-notifier.git",
     "directory": "extension"
-  }
+  },
+  "icon": "icon.png"
 }
