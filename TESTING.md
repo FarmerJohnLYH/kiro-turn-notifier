@@ -5,7 +5,8 @@
 ## 交付版本
 
 - 版本标识为 local-preview.kiro-turn-notifier@0.2.0。沿用原版 ID。安装包由 @vscode/vsce 4.1.1 生成，未签名，未发布。
-- VSIX SHA-256 为 `18b103eccf8a27c449f4e1d4799837482d72f1bb6565b7cdff28dea7fde6e8e7`。
+- 初次测试包的 SHA-256 为 `18b103eccf8a27c449f4e1d4799837482d72f1bb6565b7cdff28dea7fde6e8e7`。
+- 仓库根目录的 MIT 版 VSIX 已更新文档和许可元数据，四个运行时 JS 文件与初次测试包逐字节一致。已重新安装并复跑 59 项测试。该包的 SHA-256 为 `205223d6c79a66d24e1b530f21c9d510d0e478bb3f9fa5beeb89a40d358f0f69`。
 - Linux x64，Kiro IDE 1.4.154，内置 kiroAgent 1.1.873。测试期间使用隔离的临时目录、合成会话数据，没有连接生产账户。原版回归结果在 tests/old.txt。
 
 ## 已复现并修复的问题
@@ -52,7 +53,7 @@ node tests/bench.cjs
 Windows 无符号链接权限时会跳过一项符号链接测试。打包时进入 extension 目录，并执行下列命令。
 
 ```sh
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies
 ```
 
 ## 实机验收建议

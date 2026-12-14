@@ -302,12 +302,18 @@
       }
     }
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "files": [
     "events.js",
     "listener.js",
     "extension.js",
     "sound.js",
-    "README.md"
-  ]
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FarmerJohnLYH/kiro-turn-notifier.git",
+    "directory": "extension"
+  }
 }
