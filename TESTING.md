@@ -144,3 +144,25 @@ npx --yes @vscode/vsce@4.1.1 package --no-dependencies
 
 Run `node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs`.
 The regression suite covers the packaged PCM WAV, fixed local player arguments, Linux fallback after missing or failing players, throttling, and a Linux SSH session whose notification plays on a simulated macOS UI host. The UI extension does not run audio commands on the SSH server. Actual speakers and the user's live Kiro SSH window still require a manual test via 连接与诊断 → 测试通知.
+
+## 1.0.3 — Volume and real SSH/audio integration
+
+`kiroTurn.volume`: integer 0–100, default 60. PCM scaling is per notification, leaves the system mixer unchanged, and applies to every platform/player including fallback. Zero suppresses audio, not notifications.
+
+Unit/regression: `node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs` — 92 passed.
+
+Real transport/audio test (Linux, OpenSSH and PulseAudio installed, non-root account):
+```sh
+bash tests/ssh-audio.integration.sh
+```
+
+The runner creates isolated loopback OpenSSH and PulseAudio services, uses real SSH commands to read/append fixture session logs, then runs the production listener, notification routing and native `paplay` with no injected audio player. A real PulseAudio monitor captures signed 16-bit samples from a 24 kHz mono null sink. On 2026-12-16: 38 SSH requests, four notifications, three successful native playbacks. Recorded peaks:
+
+| Volume | Peak | Relative to full scale of the notification |
+|---|---:|---:|
+| 100% | 12520 | 100% |
+| Default 60% | 7512 | 60.0% |
+| 25% | 3130 | 25.0% |
+| 0% | 0 | 0% |
+
+The editor API is an integration adapter, not a real running Kiro/VS Code GUI. The sink verifies PCM delivered to a local audio server, not a physical speaker. Windows/macOS command routing and PCM gain are covered by automated tests, not physical playback.

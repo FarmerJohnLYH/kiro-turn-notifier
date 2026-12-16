@@ -214,3 +214,64 @@ test('audio does not overlap an in-flight player and stops after first success',
   play();
   a.equal(callbacks.length, 1);
 });
+
+test('volume defaults to 60, clamps to range, and scales only PCM samples', () => {
+  const { normalizeVolume, scaleWav } = require('../extension/sound');
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../extension/bell.wav'));
+  a.equal(normalizeVolume(undefined), 60);
+  a.equal(normalizeVolume(-1), 0);
+  a.equal(normalizeVolume(101), 100);
+  a.equal(normalizeVolume(12.6), 13);
+  const setting = require('../extension/package.json').contributes.configuration.properties['kiroTurn.volume'];
+  a.deepEqual([setting.minimum, setting.default, setting.maximum, setting.scope], [0, 60, 100, 'application']);
+  for (const volume of [0, 1, 60, 100]) {
+    const out = scaleWav(src, volume);
+    a.deepEqual(out.subarray(0, 44), src.subarray(0, 44));
+    for (let i = 44; i < out.length; i += 2)
+      a.equal(out.readInt16LE(i), Math.round(src.readInt16LE(i) * (volume / 100)) || 0);
+  }
+  a.throws(() => scaleWav(Buffer.alloc(44), 60), /Invalid/);
+});
+test('0% skips playback; default PCM is 60% and temporary sound is removed', () => {
+  const { makeSound, scaleWav } = require('../extension/sound');
+  const fs = require('node:fs'), path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../extension/bell.wav'));
+  let file, callback, calls = 0;
+  const play = makeSound(() => {}, (_file, args, _opts, cb) => {
+    calls++;
+    file = args.at(-1);
+    callback = cb;
+  }, 'linux');
+  play('bell', 0);
+  a.equal(calls, 0);
+  play('bell');
+  a.equal(calls, 1);
+  a.deepEqual(fs.readFileSync(file), scaleWav(src, 60));
+  callback(null);
+  a.equal(fs.existsSync(file), false);
+});
+test('Windows player receives the scaled WAV path, never the executable path', () => {
+  const { makeSound, scaleWav } = require('../extension/sound');
+  const fs = require('node:fs'), path = require('node:path');
+  const old = process.env.SystemRoot;
+  process.env.SystemRoot = old || 'C:\\Windows';
+  let call;
+  try {
+    makeSound(() => {}, (exe, _args, opts, cb) => { call = { exe, opts, cb }; }, 'win32')('bell', 25);
+    a.ok(call);
+    const file = call.opts.env.KIRO_TURN_SOUND_WAV;
+    a.notEqual(file, call.exe);
+    const src = fs.readFileSync(path.join(__dirname, '../extension/bell.wav'));
+    a.deepEqual(fs.readFileSync(file), scaleWav(src, 25));
+    call.cb(null);
+    a.equal(fs.existsSync(file), false);
+  } finally {
+    if (old === undefined) delete process.env.SystemRoot;
+    else process.env.SystemRoot = old;
+  }
+});
+test('zero volume leaves notification popups enabled', () => {
+  const cfg = { get: (k, d) => k === 'volume' ? 0 : d };
+  a.deepEqual(decision({ kind: 'completed' }, cfg, true, false), {popup: true, sound: false});
+});

@@ -5,7 +5,7 @@ const { rootKey, clean } = require('./events');
 const { RemoteListener, sshWindow, remoteUri, validatePath } = require('./remote');
 const { CrewListener, crewLink } = require('./crew');
 const { Listener } = require('./listener');
-const { makeSound } = require('./sound');
+const { makeSound, normalizeVolume } = require('./sound');
 const { configure, Signals, Merge } = require('./hooks');
 const icons = {
   completed: '✅',
@@ -49,7 +49,7 @@ function decision(x, config, focused, muted) {
     !muted &&
     !['cancelled', 'subagent'].includes(x.kind) &&
     (!completion || mode === 'always' || (mode === 'background' && !focused));
-  return { popup, sound: popup && config.get('sound', true) };
+  return { popup, sound: popup && config.get('sound', true) && normalizeVolume(config.get('volume', 60)) > 0 };
 }
 // Read only explicit user values once. Never copy untrusted workspace settings or edit old keys.
 async function importPreferences(v, context) {
@@ -259,7 +259,7 @@ function attach(v, context, base, opts = {}) {
     const cfg = config();
     const d = decision(entry, cfg, v.window.state.focused, muted);
     log(entry.kind + ' popup=' + d.popup + ' sound=' + d.sound);
-    if (d.sound) play('bell');
+    if (d.sound) play('bell', normalizeVolume(cfg.get('volume', 60)));
     if (!d.popup) return;
     const message = messageFor(entry);
     const action = primary(entry);
@@ -438,7 +438,9 @@ function attach(v, context, base, opts = {}) {
   async function preview() {
     if (remoteHost)
       return v.window.showWarningMessage('提示音需要本机 UI 扩展。请在本机安装 Kiro Turn Notifier 并重载窗口。');
-    if (config().get('sound', true) && !muted) play('bell');
+    const cfg = config();
+    const volume = normalizeVolume(cfg.get('volume', 60));
+    if (cfg.get('sound', true) && !muted && volume > 0) play('bell', volume);
     const last = history[0];
     const ticket = gen;
     if (!last) {

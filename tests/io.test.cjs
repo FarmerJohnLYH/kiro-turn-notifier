@@ -209,10 +209,11 @@ function host(t, settings = {}, remote = false) {
       createStatusBarItem: () => ({ ...noop, show() {}, hide() {} }),
     },
   };
-  const api = attach(v, ctx, base, { play: (k) => sounds.push(k) });
+  const volumes = [];
+  const api = attach(v, ctx, base, { play: (k, volume) => { sounds.push(k); volumes.push(volume); } });
   const dispose = () => ctx.subscriptions.forEach((x) => x.dispose());
   t.after(dispose);
-  return { api, v, calls, cmd, popup, sounds, logs, base, changed, dispose };
+  return { api, v, calls, cmd, popup, sounds, volumes, logs, base, changed, dispose };
 }
 const item = (i) => ({
   project: 'Audio',
@@ -384,6 +385,7 @@ test('config manifest and runtime command names agree', (t) => {
   a.deepEqual(Object.fromEntries(Object.entries(props).map(([k, v]) => [k, v.default])), {
     'kiroTurn.completion': 'always',
     'kiroTurn.sound': true,
+    'kiroTurn.volume': 60,
     'kiroTurn.hideTitle': false,
   });
   a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history']);
@@ -623,4 +625,20 @@ test('Crew directory and port stay under diagnostics and validate before saving'
   val = '';
   await cmd['kiroTurn.tools']();
   a.equal(state['kiroTurn.crew'].port, 5476);
+});
+
+test('live volume changes apply to notifications and preview without reload', async (t) => {
+  const prefs = {};
+  const { api, cmd, popup, volumes } = host(t, prefs);
+  api.show(item(1));
+  prefs.volume = 25;
+  api.show(item(2));
+  prefs.volume = 0;
+  api.show(item(3));
+  void cmd['kiroTurn.preview']();
+  a.deepEqual(volumes, [60, 25]);
+  a.equal(popup.length, 4);
+  prefs.volume = 100;
+  void cmd['kiroTurn.preview']();
+  a.deepEqual(volumes, [60, 25, 100]);
 });

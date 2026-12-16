@@ -488,7 +488,7 @@ test('Linux SSH session notifications play through the local UI host', async (t)
   const plays = [];
   // Simulate a macOS UI client connected to the Linux SSH fixture.
   const play = makeSound(() => {}, (file, args, opts, cb) => {
-    plays.push({ file, args, opts });
+    plays.push({ file, args, opts, audio: fs.readFileSync(args[0]) });
     cb(null);
   }, 'darwin');
   const { instance, log, put, messages } = attached(t, { play });
@@ -501,6 +501,7 @@ test('Linux SSH session notifications play through the local UI host', async (t)
   a.match(messages[0][0], /SSH dev/);
   a.equal(plays.length, 1);
   a.equal(plays[0].file, '/usr/bin/afplay');
-  a.equal(plays[0].args[0], path.join(__dirname, '../extension/bell.wav'));
+  a.deepEqual(plays[0].audio, require('../extension/sound').scaleWav(fs.readFileSync(path.join(__dirname, '../extension/bell.wav')), 60));
+  a.equal(fs.existsSync(plays[0].args[0]), false);
   a.equal(plays[0].opts.shell, false);
 });
