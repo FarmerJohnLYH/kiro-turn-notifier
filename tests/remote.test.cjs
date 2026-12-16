@@ -364,7 +364,7 @@ test('Crew handles 300 old replies, rewritten files, streaming and privacy', asy
   a.equal(crewLink('chat-1-2', 65536), undefined);
   l.dispose();
 });
-function attached(t) {
+function attached(t, opts = {}) {
   const { v, folder, root, log, put, watchers } = mock(),
     ctx = { subscriptions: [], globalState: new Map() },
     cmd = {},
@@ -403,7 +403,7 @@ function attached(t) {
       return noop;
     },
   };
-  const instance = attach(v, ctx, '/unused');
+  const instance = attach(v, ctx, '/unused', opts);
   t.after(() => ctx.subscriptions.forEach((s) => s.dispose()));
   return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme };
 }
@@ -481,4 +481,26 @@ test('SSH host receives one click target from Stop, watcher and polling', async 
   a.equal(calls.length, 1);
   a.equal(instance.history.length, 1);
   a.equal(instance.history[0].kind, 'completed');
+});
+
+test('Linux SSH session notifications play through the local UI host', async (t) => {
+  const { makeSound } = require('../extension/sound');
+  const plays = [];
+  // Simulate a macOS UI client connected to the Linux SSH fixture.
+  const play = makeSound(() => {}, (file, args, opts, cb) => {
+    plays.push({ file, args, opts });
+    cb(null);
+  }, 'darwin');
+  const { instance, log, put, messages } = attached(t, { play });
+  const listener = instance.active[0];
+  await listener.busy;
+  put(log, end('audio'));
+  await listener.scan();
+  await sleep(1);
+  a.equal(messages.length, 1);
+  a.match(messages[0][0], /SSH dev/);
+  a.equal(plays.length, 1);
+  a.equal(plays[0].file, '/usr/bin/afplay');
+  a.equal(plays[0].args[0], path.join(__dirname, '../extension/bell.wav'));
+  a.equal(plays[0].opts.shell, false);
 });

@@ -80,13 +80,20 @@ function attach(v, context, base, opts = {}) {
   const log = (msg) => {
     if (!disposed) output.appendLine(new Date().toISOString() + ' ' + msg);
   };
-  const play = opts.play || makeSound(log);
   const config = () => v.workspace.getConfiguration('kiroTurn');
   const titles = () => !opts.protectTitle && !config().get('hideTitle', false);
   const crewOptions = () => context.globalState?.get('kiroTurn.crew') || {};
   let muted = false,
     gen = 0,
     disposed = false;
+  // remoteName describes the window, not where this extension is running.
+  const remoteHost =
+    !!v.env.remoteName && !!v.ExtensionKind &&
+    context.extension?.extensionKind === v.ExtensionKind.Workspace;
+  const play = opts.play || (remoteHost
+    ? () => log('提示音未播放：请将扩展安装在本机，而非 SSH 主机。')
+    : makeSound(log));
+  log('提示音运行端: ' + (remoteHost ? 'remote workspace' : 'local UI') + ' · ' + process.platform);
   let target, crew, merge;
   const signals = [];
   const cliId = (item) =>
@@ -429,6 +436,8 @@ function attach(v, context, base, opts = {}) {
     if (action === '设置远程会话目录') await remotePath();
   }
   async function preview() {
+    if (remoteHost)
+      return v.window.showWarningMessage('提示音需要本机 UI 扩展。请在本机安装 Kiro Turn Notifier 并重载窗口。');
     if (config().get('sound', true) && !muted) play('bell');
     const last = history[0];
     const ticket = gen;

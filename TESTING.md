@@ -139,3 +139,8 @@ npx --yes @vscode/vsce@4.1.1 package --no-dependencies
 2. 启动两个不同标题的聊天，在另一个编辑器标签等待两次通知，倒序点击。确认两次均到原聊天，且没有向聊天发送新消息。
 3. 在需要批准或需要回答的场景，检查提醒只引导前往原界面。启用「仅后台」后切换窗口测试静音。Windows 工位若禁止 PowerShell，使用默认 popup。
 4. 若未收到提示，检查 IDE 勿扰模式、Kiro Turn Notifier 输出和最近列表。Kiro 自身的操作系统通知可以独立出现。
+
+## 1.0.2 — Local audio in Remote SSH
+
+Run `node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs`.
+The regression suite covers the packaged PCM WAV, fixed local player arguments, Linux fallback after missing or failing players, throttling, and a Linux SSH session whose notification plays on a simulated macOS UI host. The UI extension does not run audio commands on the SSH server. Actual speakers and the user's live Kiro SSH window still require a manual test via 连接与诊断 → 测试通知.

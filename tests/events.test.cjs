@@ -3,7 +3,7 @@ const test = require('node:test'),
   crypto = require('node:crypto');
 const { rootKey, Events, outcome, clean } = require('../extension/events');
 const { rows } = require('../extension/listener');
-const { player } = require('../extension/sound');
+const { players } = require('../extension/sound');
 const { decision } = require('../extension/extension').test;
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 const start = { type: 'turn_start' },
@@ -102,13 +102,27 @@ test('invalid markdown removed and emoji retained', () => {
   a.equal(clean('⚙️[执行](command:abc)\n'), '⚙️执行(command:abc)');
   a.equal(clean('✅✅', 1), '✅');
 });
-test('fixed platform commands only', () => {
-  const cmd = player('win32', 'x;Invoke-Expression', 'C:\\Windows');
+test('packaged WAV and fixed local platform commands only', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = path.join(__dirname, '../extension/bell.wav');
+  const wav = fs.readFileSync(file);
+  a.equal(wav.toString('ascii', 0, 4), 'RIFF');
+  a.equal(wav.toString('ascii', 8, 12), 'WAVE');
+  a.equal(wav.readUInt16LE(20), 1);
+  a.equal(wav.readUInt16LE(34), 16);
+  a.ok(wav.length > 44);
+  a.ok(require('../extension/package.json').files.includes('bell.wav'));
+  const cmd = players('win32', 'C:\\Windows')[0];
   a.match(cmd[0], /System32/);
-  a.ok(!cmd[1].at(-1).includes('Invoke'));
-  a.equal(player('linux', 'warning')[0], '/usr/bin/paplay');
-  a.equal(player('darwin', 'bell')[0], '/usr/bin/afplay');
-  a.equal(player('freebsd', 'bell'), undefined);
+  a.match(cmd[1].at(-1), /SoundPlayer/);
+  a.match(cmd[1].at(-1), /PlaySync/);
+  a.match(cmd[1].at(-1), /\$env:KIRO_TURN_SOUND_WAV/);
+  a.deepEqual(players('linux').map(([bin]) => bin),
+    ['/usr/bin/paplay', '/usr/bin/pw-play', '/usr/bin/aplay', '/usr/bin/ffplay']);
+  for (const [, args] of players('linux')) a.equal(args.at(-1), file);
+  a.deepEqual(players('darwin'), [['/usr/bin/afplay', [file]]]);
+  a.deepEqual(players('freebsd'), []);
 });
 test('completion timing applies to both definitive and unknown outcomes and Crew replies', () => {
   for (const kind of ['completed', 'ended'])
@@ -158,29 +172,45 @@ test('invalid records do not poison next record', () => {
   rows(rec, Buffer.from('bad\n\n{"ok":true}\n'), 0, (x) => out.push(x));
   a.deepEqual(out, [{ ok: true }]);
 });
-test('audio spawn throttled, no shell or message arguments and errors captured', () => {
+test('audio spawn is throttled, retries failed Linux players, and uses no shell or message arguments', () => {
   const { makeSound } = require('../extension/sound');
-  const calls = [],
-    errors = [];
+  const calls = [], logs = [];
   const play = makeSound(
-    (x) => errors.push(x),
+    (x) => logs.push(x),
     (file, args, opts, cb) => {
       calls.push({ file, args, opts });
-      cb({ code: 'ENOENT' });
+      cb(calls.length === 1 ? { code: 'ENOENT' } : calls.length === 2 ? { code: 1 } : null);
     },
     'linux',
   );
-  play('bell');
+  play('x;Invoke-Expression');
   play('warning');
-  a.equal(calls.length, 1);
-  a.equal(calls[0].opts.shell, false);
-  a.match(errors[0], /ENOENT/);
-  makeSound(
-    (x) => errors.push(x),
-    () => {
-      a.fail('unexpected command');
-    },
-    'unsupported',
-  )('bell');
-  a.equal(errors.length, 2);
+  a.deepEqual(calls.map((c) => c.file), ['/usr/bin/paplay', '/usr/bin/pw-play', '/usr/bin/aplay']);
+  for (const c of calls) {
+    a.equal(c.opts.shell, false);
+    a.ok(!c.args.some((x) => x.includes('Invoke-Expression')));
+  }
+  a.match(logs[0], /ENOENT/);
+  a.match(logs[1], /pw-play/);
+  a.match(logs[2], /aplay/);
+});
+test('audio failure is logged when all players fail or the local OS is unsupported', () => {
+  const { makeSound } = require('../extension/sound');
+  const logs = [];
+  makeSound((x) => logs.push(x), (_file, _args, _opts, cb) => cb({ code: 'ENOENT' }), 'linux')();
+  a.equal(logs.length, 5);
+  a.match(logs.at(-1), /所有播放器/);
+  makeSound((x) => logs.push(x), () => a.fail('unexpected command'), 'unsupported')();
+  a.equal(logs.length, 6);
+});
+test('audio does not overlap an in-flight player and stops after first success', () => {
+  const { makeSound } = require('../extension/sound');
+  const callbacks = [];
+  const play = makeSound(() => {}, (_file, _args, _opts, cb) => callbacks.push(cb), 'linux');
+  play();
+  play();
+  a.equal(callbacks.length, 1);
+  callbacks[0](null);
+  play();
+  a.equal(callbacks.length, 1);
 });
