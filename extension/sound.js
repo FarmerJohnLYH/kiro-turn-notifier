@@ -5,7 +5,16 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 
 // Always resolve the packaged WAV on the UI extension host, never on a remote workspace.
-const wav = path.join(__dirname, 'bell.wav');
+const sounds = Object.freeze({
+  bell: 'bell.wav',
+  soft: 'soft.wav',
+  digital: 'digital.wav',
+  chime: 'chime.wav',
+});
+function normalizeStyle(value = 'bell') {
+  return typeof value === 'string' && Object.hasOwn(sounds, value) ? value : 'bell';
+}
+const wav = path.join(__dirname, sounds.bell);
 
 function normalizeVolume(value = 60) {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 60;
@@ -56,7 +65,9 @@ function players(platform, windows = process.env.SystemRoot, file = wav) {
 function makeSound(log, run = execFile, platform = process.platform) {
   let last = -Infinity;
   let playing = false;
-  return (_key, requestedVolume = 60) => {
+  return (requestedStyle = 'bell', requestedVolume = 60) => {
+    const style = normalizeStyle(requestedStyle);
+    const source = path.join(__dirname, sounds[style]);
     const volume = normalizeVolume(requestedVolume);
     if (volume === 0 || playing || Date.now() - last < 800) return;
     if (!players(platform).length) {
@@ -64,7 +75,7 @@ function makeSound(log, run = execFile, platform = process.platform) {
       return;
     }
     let dir;
-    let file = wav;
+    let file = source;
     const cleanup = () => {
       if (dir) {
         try { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -75,8 +86,8 @@ function makeSound(log, run = execFile, platform = process.platform) {
     try {
       if (volume !== 100) {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-turn-sound-'));
-        file = path.join(dir, 'bell.wav');
-        fs.writeFileSync(file, scaleWav(fs.readFileSync(wav), volume), { mode: 0o600, flag: 'wx' });
+        file = path.join(dir, sounds[style]);
+        fs.writeFileSync(file, scaleWav(fs.readFileSync(source), volume), { mode: 0o600, flag: 'wx' });
       }
     } catch (err) {
       cleanup();
@@ -104,7 +115,7 @@ function makeSound(log, run = execFile, platform = process.platform) {
           next();
         } else {
           finish();
-          log('本机提示音已调用 ' + executable.split(/[\\/]/).at(-1));
+          log('本机提示音已调用 ' + executable.split(/[\\/]/).at(-1) + ' · ' + style);
         }
       };
       try {
@@ -116,4 +127,4 @@ function makeSound(log, run = execFile, platform = process.platform) {
     next();
   };
 }
-module.exports = { players, makeSound, normalizeVolume, scaleWav };
+module.exports = { players, makeSound, normalizeVolume, normalizeStyle, scaleWav };

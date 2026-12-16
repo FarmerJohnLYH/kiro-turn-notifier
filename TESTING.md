@@ -166,3 +166,21 @@ The runner creates isolated loopback OpenSSH and PulseAudio services, uses real 
 | 0% | 0 | 0% |
 
 The editor API is an integration adapter, not a real running Kiro/VS Code GUI. The sink verifies PCM delivered to a local audio server, not a physical speaker. Windows/macOS command routing and PCM gain are covered by automated tests, not physical playback.
+
+## 1.0.4 — Four local notification sound styles
+
+`kiroTurn.soundStyle`: `bell` (unchanged default), `soft`, `digital`, `chime`. All four are original mono 24 kHz, signed 16-bit PCM assets. The alternatives can be regenerated via `python scripts/generate-sounds.py`. All use the same volume scaling and local player fallback.
+
+- 96/96 automated tests pass both in the source tree and against the unpacked, officially `vsce`-packaged VSIX.
+- Real loopback OpenSSH + PulseAudio integration passes in both source and unpacked VSIX. Each run makes 66 SSH requests, receives seven notifications and captures six native `paplay` outputs. Waveform correlation is checked against the selected PCM, in addition to actual recorded peak and zero-volume silence.
+
+Unpacked VSIX monitor results (60% volume):
+
+| Style | PCM peak | Normalized waveform correlation |
+|---|---:|---:|
+| bell (default) | 7512 | 0.957 |
+| soft | 7512 | 1.000 |
+| digital | 7512 | 0.978 |
+| chime | 7512 | 0.991 |
+
+Bell at 100%/25% recorded peaks of 12520/3130, respectively. Chime at 0% produced entirely zero PCM. No real editor GUI or physical speaker was used.

@@ -6,6 +6,8 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path').posix;
+const fs = require('node:fs');
+const { scaleWav } = require('../extension/sound');
 const { attach } = require('../extension/extension').test;
 const { sshWindow, remoteUri } = require('../extension/remote');
 const exec = promisify(execFile);
@@ -58,7 +60,7 @@ function uri(p) {
   return { scheme: 'vscode-remote', authority: 'ssh-remote+loopback-linux', path: p,
     with(opts) { return uri(opts.path || this.path); } };
 }
-async function capture(trigger, volume, log) {
+async function capture(trigger, style, volume, log) {
   const proc = spawn('/usr/bin/parec', ['--device=kiro_test.monitor', '--raw', '--format=s16le',
     '--rate=24000', '--channels=1', '--latency-msec=20'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let chunks = [], stderr = '';
@@ -66,7 +68,10 @@ async function capture(trigger, volume, log) {
   proc.stderr.on('data', (b) => stderr += b);
   const closed = new Promise((resolve, reject) => { proc.on('error', reject); proc.on('close', resolve); });
   try {
-    await sleep(180);
+    // Wait until the monitor has actually streamed silence; a fixed delay can
+    // be shorter than PulseAudio startup on slower hosts and miss the chime.
+    for (let i = 0; i < 80 && chunks.reduce((n,b) => n+b.length, 0) < 4800; i++) await sleep(50);
+    assert.ok(chunks.reduce((n,b) => n+b.length, 0) >= 4800, 'monitor was not ready');
     await trigger();
     // paplay really drains its stream; keep the monitor alive for the tail.
     if (volume !== 0) {
@@ -86,7 +91,37 @@ async function capture(trigger, volume, log) {
     peak = Math.max(peak, Math.abs(x));
     if (x) { sumSq += x*x; nonzero++; }
   }
-  return { peak, rms: nonzero ? Math.sqrt(sumSq/nonzero) : 0, nonzero, samples: Math.floor(data.length / 2) };
+  // Align the recorded monitor PCM with the selected source using high-peak
+  // anchors, then compare its normalized waveform to prove the chosen sound played.
+  let correlation = 0;
+  if (volume !== 0) {
+    const expected = scaleWav(fs.readFileSync(path.join(__dirname, '../extension', style + '.wav')), volume);
+    const reference = new Int16Array((expected.length - 44) / 2);
+    const actual = new Int16Array(Math.floor(data.length / 2));
+    for (let i = 0; i < reference.length; i++) reference[i] = expected.readInt16LE(44 + 2*i);
+    for (let i = 0; i < actual.length; i++) actual[i] = data.readInt16LE(2*i);
+    let anchor = 0;
+    for (let i = 1; i < reference.length; i++) if (Math.abs(reference[i]) > Math.abs(reference[anchor])) anchor = i;
+    let refEnergy = 0;
+    for (const x of reference) refEnergy += x*x;
+    for (let i = 0; i < actual.length; i++) {
+      if (Math.sign(actual[i]) !== Math.sign(reference[anchor]) || Math.abs(actual[i]) < peak*.93) continue;
+      const start = i - anchor;
+      const lo = Math.max(0, -start), hi = Math.min(reference.length, actual.length-start);
+      if (hi-lo < reference.length*.8) continue;
+      let dot = 0, energy = 0, overlapRefEnergy = 0;
+      for (let j = lo; j < hi; j++) {
+        const x = actual[start+j];
+        dot += reference[j]*x;
+        energy += x*x;
+        overlapRefEnergy += reference[j]*reference[j];
+      }
+      if (energy && overlapRefEnergy > refEnergy*.8)
+        correlation = Math.max(correlation, dot/Math.sqrt(energy*overlapRefEnergy));
+    }
+    assert.ok(correlation > .90, style + ' waveform mismatch: ' + correlation + ', peak=' + peak + ', samples=' + actual.length);
+  }
+  return { peak, rms: nonzero ? Math.sqrt(sumSq/nonzero) : 0, nonzero, samples: Math.floor(data.length / 2), correlation };
 }
 async function main() {
   const prefs = {};
@@ -134,7 +169,8 @@ async function main() {
     await listener.busy;
     assert.ok(listener.ready);
     const results = [];
-    for (const value of [undefined, 100, 25, 0]) {
+    for (const [style, value] of [[undefined,undefined],['bell',100],['bell',25],['soft',60],['digital',60],['chime',60],['chime',0]]) {
+      if (style === undefined) delete prefs.soundStyle; else prefs.soundStyle = style;
       if (value === undefined) delete prefs.volume; else prefs.volume = value;
       const volume = value ?? 60;
       const before = logs.length, beforePopup = messages.length;
@@ -144,21 +180,22 @@ async function main() {
         await listener.scan();
         assert.equal(messages.length, beforePopup + 1);
         assert.match(messages.at(-1), /SSH loopback-linux/);
-      }, volume, () => logs.slice(before).some((x) => x.includes('本机提示音已调用 paplay')));
-      results.push({ volume, ...out });
+      }, style ?? 'bell', volume, () => logs.slice(before).some((x) => x.includes('本机提示音已调用 paplay · ' + (style ?? 'bell'))));
+      results.push({ style: style ?? 'bell', volume, ...out });
       console.log(JSON.stringify(results.at(-1)));
       await sleep(850);
     }
-    const [p60, p100, p25, p0] = results;
+    const [p60, p100, p25, soft, digital, chime, p0] = results;
+    for (const result of [soft, digital, chime]) assert.ok(Math.abs(result.peak / p100.peak - .60) < .025);
     assert.ok(p100.peak > 5000, '100% output not detected');
     assert.ok(Math.abs(p60.peak / p100.peak - .60) < .025, '60% gain mismatch');
     assert.ok(Math.abs(p25.peak / p100.peak - .25) < .025, '25% gain mismatch');
     assert.equal(p0.peak, 0, '0% is not silent');
     assert.equal(p0.nonzero, 0);
-    assert.equal(instance.history.length, 4);
-    assert.equal(logs.filter((s) => s.includes('本机提示音已调用 paplay')).length, 3);
+    assert.equal(instance.history.length, 7);
+    assert.equal(logs.filter((s) => s.includes('本机提示音已调用 paplay')).length, 6);
     assert.ok(sshRequests >= 15);
-    console.log('PASS: real SSH requests=' + sshRequests + ', notifications=4, real paplay outputs=3, 0% silent');
+    console.log('PASS: real SSH requests=' + sshRequests + ', notifications=7, real paplay outputs=6, all four sounds matched, 0% silent');
   } finally {
     context.subscriptions.forEach((x) => x.dispose());
   }

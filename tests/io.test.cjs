@@ -385,6 +385,7 @@ test('config manifest and runtime command names agree', (t) => {
   a.deepEqual(Object.fromEntries(Object.entries(props).map(([k, v]) => [k, v.default])), {
     'kiroTurn.completion': 'always',
     'kiroTurn.sound': true,
+    'kiroTurn.soundStyle': 'bell',
     'kiroTurn.volume': 60,
     'kiroTurn.hideTitle': false,
   });
@@ -641,4 +642,21 @@ test('live volume changes apply to notifications and preview without reload', as
   prefs.volume = 100;
   void cmd['kiroTurn.preview']();
   a.deepEqual(volumes, [60, 25, 100]);
+});
+
+test('style changes affect notifications and diagnostic preview immediately', async (t) => {
+  const settings = {};
+  const { api, cmd, sounds, volumes } = host(t, settings);
+  api.show(item(1));
+  settings.soundStyle = 'soft';
+  api.show(item(2));
+  settings.soundStyle = 'digital';
+  settings.volume = 25;
+  void cmd['kiroTurn.preview']();
+  settings.soundStyle = 'chime';
+  api.show(item(3));
+  settings.soundStyle = '../not-a-sound';
+  void cmd['kiroTurn.preview']();
+  a.deepEqual(sounds, ['bell', 'soft', 'digital', 'chime', 'bell']);
+  a.deepEqual(volumes, [60, 60, 25, 25, 25]);
 });

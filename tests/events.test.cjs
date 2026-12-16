@@ -275,3 +275,54 @@ test('zero volume leaves notification popups enabled', () => {
   const cfg = { get: (k, d) => k === 'volume' ? 0 : d };
   a.deepEqual(decision({ kind: 'completed' }, cfg, true, false), {popup: true, sound: false});
 });
+
+test('exactly four packaged original sounds, with safe style fallback', () => {
+  const { normalizeStyle, scaleWav } = require('../extension/sound');
+  const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+  const pkg = require('../extension/package.json');
+  const style = pkg.contributes.configuration.properties['kiroTurn.soundStyle'];
+  a.deepEqual(style.enum, ['bell', 'soft', 'digital', 'chime']);
+  a.equal(style.default, 'bell');
+  a.equal(style.scope, 'application');
+  a.equal(style.enumItemLabels.length, 4);
+  const hashes = new Set();
+  for (const name of style.enum) {
+    a.equal(normalizeStyle(name), name);
+    a.ok(pkg.files.includes(name + '.wav'));
+    const wav = fs.readFileSync(path.join(__dirname, '../extension', name + '.wav'));
+    a.equal(wav.readUInt32LE(24), 24000);
+    a.equal(wav.readUInt16LE(22), 1);
+    a.deepEqual(scaleWav(wav, 100), wav);
+    hashes.add(crypto.createHash('sha256').update(wav).digest('hex'));
+  }
+  a.equal(hashes.size, 4);
+  for (const input of [undefined, null, '../other', '__proto__', 'constructor', 'x;echo', 3])
+    a.equal(normalizeStyle(input), 'bell');
+});
+test('every style uses its own PCM and same volume across Linux player fallback', () => {
+  const { makeSound, scaleWav } = require('../extension/sound');
+  const fs = require('node:fs'), path = require('node:path');
+  for (const style of ['bell', 'soft', 'digital', 'chime']) {
+    const input = fs.readFileSync(path.join(__dirname, '../extension', style + '.wav'));
+    let paths = [];
+    makeSound(() => {}, (_exe, args, _opts, cb) => {
+      const file = args.at(-1);
+      paths.push(file);
+      a.equal(path.basename(file), style + '.wav');
+      a.deepEqual(fs.readFileSync(file), scaleWav(input, 60));
+      cb(paths.length === 1 ? { code: 'ENOENT' } : null);
+    }, 'linux')(style, 60);
+    a.equal(paths.length, 2);
+    a.equal(paths[0], paths[1]);
+    a.equal(fs.existsSync(paths[0]), false);
+  }
+});
+test('full volume uses the selected packaged resource and unsafe style resolves to bell', () => {
+  const { makeSound } = require('../extension/sound');
+  const path = require('node:path');
+  for (const [style, expected] of [['chime','chime'],['../soft','bell']]) {
+    let played;
+    makeSound(() => {}, (_exe, args, _opts, cb) => { played = args[0]; cb(null); }, 'darwin')(style, 100);
+    a.equal(played, path.join(__dirname,'../extension', expected + '.wav'));
+  }
+});

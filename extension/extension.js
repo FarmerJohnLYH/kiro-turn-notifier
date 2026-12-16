@@ -5,7 +5,7 @@ const { rootKey, clean } = require('./events');
 const { RemoteListener, sshWindow, remoteUri, validatePath } = require('./remote');
 const { CrewListener, crewLink } = require('./crew');
 const { Listener } = require('./listener');
-const { makeSound, normalizeVolume } = require('./sound');
+const { makeSound, normalizeVolume, normalizeStyle } = require('./sound');
 const { configure, Signals, Merge } = require('./hooks');
 const icons = {
   completed: '✅',
@@ -259,7 +259,7 @@ function attach(v, context, base, opts = {}) {
     const cfg = config();
     const d = decision(entry, cfg, v.window.state.focused, muted);
     log(entry.kind + ' popup=' + d.popup + ' sound=' + d.sound);
-    if (d.sound) play('bell', normalizeVolume(cfg.get('volume', 60)));
+    if (d.sound) play(normalizeStyle(cfg.get('soundStyle', 'bell')), normalizeVolume(cfg.get('volume', 60)));
     if (!d.popup) return;
     const message = messageFor(entry);
     const action = primary(entry);
@@ -440,7 +440,7 @@ function attach(v, context, base, opts = {}) {
       return v.window.showWarningMessage('提示音需要本机 UI 扩展。请在本机安装 Kiro Turn Notifier 并重载窗口。');
     const cfg = config();
     const volume = normalizeVolume(cfg.get('volume', 60));
-    if (cfg.get('sound', true) && !muted && volume > 0) play('bell', volume);
+    if (cfg.get('sound', true) && !muted && volume > 0) play(normalizeStyle(cfg.get('soundStyle', 'bell')), volume);
     const last = history[0];
     const ticket = gen;
     if (!last) {
