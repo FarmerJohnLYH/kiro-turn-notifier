@@ -1,7 +1,7 @@
 const test = require('node:test'),
   a = require('node:assert/strict'),
   crypto = require('node:crypto');
-const { rootKey, Events, outcome, clean } = require('../extension/events');
+const { rootKey, Events, outcome, clean, isSubsession } = require('../extension/events');
 const { rows } = require('../extension/listener');
 const { players } = require('../extension/sound');
 const { decision } = require('../extension/extension').test;
@@ -14,8 +14,8 @@ const start = { type: 'turn_start' },
     toolCallId: 't',
     question: '选哪一个？',
   };
-function run(seq, detail = true) {
-  const state = new Events(),
+function run(seq, detail = true, children = false) {
+  const state = new Events(() => children),
     items = [];
   for (const [i, payload] of seq.entries())
     state.ingest({ id: 'e' + i, payload }, i, 2000 + i * 500, detail, (e) => items.push(e));
@@ -77,8 +77,30 @@ test('subexecution and parent do not produce two completions', () =>
     run([{ ...end, subExecutionId: 's' }, end]).map((x) => x.kind),
     ['completed'],
   ));
-test('subagent completion distinguished', () =>
-  a.equal(run([{ type: 'sub_agent_complete', subSessionId: 's' }])[0].kind, 'subagent'));
+test('inline subagent summaries are opt-in and never replace the main turn', () => {
+  const sub = { type: 'sub_agent_complete', subSessionId: 's' };
+  a.deepEqual(run([sub, end]).map((x) => x.kind), ['completed']);
+  a.deepEqual(run([sub, sub, end], true, true).map((x) => x.kind), ['subagent', 'completed']);
+});
+test('user branches and workflow progress in a parent are not workflow steps', () => {
+  for (const createdReason of ['human', 'rewind', 'tangent', undefined])
+    a.equal(isSubsession({
+      title: 'Run workflow step 1', parentSessionId: 'previous', workflowsEnabled: true, createdReason,
+      _meta: { kiro: { notification: { kind: 'workflow-progress', workflowId: 'wf' } } },
+    }), false);
+  a.ok(isSubsession({ _meta: { kiro: { workflow: { type: 'step' } } } }));
+  a.equal(isSubsession({ _meta: { kiro: { workflow: { role: 'parent', workflowId: 'wf' } } } }), false);
+  a.equal(isSubsession({ _meta: { kiro: { workflow: { workflowId: ' ' } } } }), false);
+});
+test('an auto-woken parent can finish without another user prompt', () => {
+  const progress = { type: 'user', source: 'steer', _meta: {
+    kiro: { notification: { kind: 'workflow-progress', workflowId: 'wf' } },
+  } };
+  a.deepEqual(run([progress, start, end]).map((x) => x.kind), ['completed']);
+  const step = { ...start, _meta: { kiro: { workflow: { workflowId: 'wf', type: 'step' } } } };
+  a.deepEqual(run([step, end]), []);
+  a.deepEqual(run([step, end], true, true).map((x) => x.kind), ['completed']);
+});
 test('duplicate turn identifier with different event IDs', () =>
   a.equal(
     run([

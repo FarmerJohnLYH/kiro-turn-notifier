@@ -58,12 +58,29 @@ function outcome(p) {
       return 'ended';
   }
 }
+// Kiro stores workflow steps beside user sessions. A manual fork or rewind can
+// also have a parentSessionId, and the launching chat may have workflows enabled.
+function isSubsession(data) {
+  const kiro = data?._meta?.kiro;
+  const role = kiro?.serverSession?.role;
+  const step = kiro?.workflow;
+  if (role === 'workflow-step' || role === 'subagent') return true;
+  if (data?.createdReason === 'subagent' || kiro?.createdReason === 'subagent') return true;
+  if (step?.role === 'parent' || step?.type === 'parent') return false;
+  return step?.type === 'step' || step?.role === 'step' ||
+    (typeof step?.workflowId === 'string' && !!step.workflowId.trim());
+}
 class Events {
-  constructor() {
+  constructor(notifyWorkflowSubsessions = () => false) {
+    this.notifyWorkflowSubsessions = notifyWorkflowSubsessions;
+    this.subsession = false;
     this.seen = new Set();
     this.waiting = new Map();
     this.sent = new Set();
     this.begin();
+  }
+  get suppressed() {
+    return this.subsession && !this.notifyWorkflowSubsessions();
   }
   begin(at, turn) {
     this.at = at;
@@ -81,6 +98,9 @@ class Events {
   ingest(event, offset, now, details, emit) {
     const p = event?.payload;
     if (!p || p.subExecutionId) return;
+    // Older or partially written session.json files may only have a row stamp.
+    this.subsession ||= isSubsession(event) || isSubsession(p);
+    if (this.suppressed) return;
     const at = time(event.timestamp) || now;
     if (!details) this.detail = '';
     const key =
@@ -99,7 +119,7 @@ class Events {
           this.detail = lastSentence(p.content);
         return;
       case 'sub_agent_complete':
-        if (this.remember('sub:' + (p.subSessionId || key)))
+        if (this.notifyWorkflowSubsessions() && this.remember('sub:' + (p.subSessionId || key)))
           emit({ kind: 'subagent', at, detail: details ? clean(p.status) : '' });
         return;
       case 'pending_interaction': {
@@ -147,4 +167,4 @@ class Events {
     this.waiting.clear();
   }
 }
-module.exports = { Events, rootKey, time, clean, outcome };
+module.exports = { Events, rootKey, time, clean, outcome, isSubsession };

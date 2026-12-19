@@ -2,20 +2,17 @@
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
-const { Events, time } = require('./events');
+const { Events, time, isSubsession } = require('./events');
 const CHUNK = 128 * 1024,
   MAX_LINE = 2 * 1024 * 1024,
   MAX_BATCH = 8 * 1024 * 1024;
-async function titleAt(dir) {
+async function metadataAt(dir) {
   try {
     const file = path.join(dir, 'session.json');
     const st = await fsp.lstat(file);
-    if (st.isFile() && st.size < 1024 * 1024) {
-      const t = JSON.parse(await fsp.readFile(file, 'utf8'))?.title;
-      if (typeof t === 'string') return t.slice(0, 512);
-    }
+    if (st.isFile() && st.size <= 1024 * 1024)
+      return JSON.parse(await fsp.readFile(file, 'utf8'));
   } catch {}
-  return '';
 }
 function rows(rec, bytes, start, decode) {
   let i = 0;
@@ -87,7 +84,7 @@ class Listener {
     if (!this.live || this.stopped || this.watches.has(id) || this.watches.size >= 97) return;
     try {
       const w = fs.watch(path.join(this.root, id), (_, file) => {
-        if (!id || !file || file === 'messages.jsonl') this.request(id);
+        if (!id || !file || file === 'messages.jsonl' || file === 'session.json') this.request(id);
       });
       this.watches.set(id, w);
       w.on('error', () => {
@@ -158,6 +155,7 @@ class Listener {
     if (full && !this.stopped) {
       this.ready = true;
       const hot = Array.from(this.files)
+        .filter(([, rec]) => !rec.events.suppressed)
         .sort((a, b) => b[1].mtime - a[1].mtime)
         .slice(0, 96);
       const want = new Set(hot.map((x) => x[0]));
@@ -169,6 +167,17 @@ class Listener {
       for (const id of want) this.watch(id);
       this.info = this.files.size + ' 个会话日志，最近扫描异常 ' + (this.metrics.errors - before);
     }
+  }
+  async isChild(id) {
+    if (this.files.get(id)?.events.subsession) return true;
+    const dir = path.join(this.root, id);
+    try {
+      if (!(await fsp.lstat(dir)).isDirectory()) return;
+    } catch {
+      return;
+    }
+    const meta = await metadataAt(dir);
+    if (meta) return isSubsession(meta);
   }
   async read(id) {
     const dir = path.join(this.root, id),
@@ -187,7 +196,7 @@ class Listener {
         mtime: st.mtimeMs,
         tail: Buffer.alloc(0),
         skip: false,
-        events: new Events(),
+        events: new Events(() => this.options.notifyWorkflowSubsessions?.() === true),
       };
       this.files.set(id, rec);
     }
@@ -208,6 +217,17 @@ class Listener {
       rec.skip = rec.offset > 0;
     }
     if (st.size === rec.offset) return;
+    // Advance the cursor even while muted, without opening a child transcript.
+    const meta = rec.events.suppressed ? undefined : await metadataAt(dir);
+    if (this.stopped) return;
+    rec.events.subsession ||= isSubsession(meta);
+    if (rec.events.suppressed) {
+      rec.events.begin();
+      rec.offset = st.size;
+      rec.tail = Buffer.alloc(0);
+      rec.skip = false;
+      return;
+    }
     const details = !!this.options.details?.();
     const handle = await fsp.open(file, 'r');
     const events = [];
@@ -237,12 +257,12 @@ class Listener {
     if (rec.offset < st.size) {
       this.request(id);
     } else rec.events.flush(emit);
-    if (!events.length || this.stopped) return;
-    const title = this.options.titles?.() === false ? '' : await titleAt(dir);
-    if (this.stopped) return;
+    if (!events.length || this.stopped || rec.events.suppressed) return;
+    const title = this.options.titles?.() !== false && typeof meta?.title === 'string'
+      ? meta.title.slice(0, 512) : '';
     for (const item of events) {
       this.metrics.events++;
-      this.send({ ...item, id, title });
+      this.send({ ...item, id, title, subsession: rec.events.subsession });
     }
   }
 }

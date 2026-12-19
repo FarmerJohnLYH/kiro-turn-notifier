@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path').posix;
 const crypto = require('node:crypto');
-const { rootKey, Events, clean } = require('./events');
+const { rootKey, Events, clean, isSubsession } = require('./events');
 const { rows } = require('./listener');
 const missing = (e) => ['FileNotFound', 'ENOENT'].includes(e?.code);
 const validId = (s) => /^[\w-]{1,256}$/.test(s);
@@ -240,6 +240,19 @@ class RemoteListener {
       if (!missing(e) && !(e instanceof SyntaxError)) throw e;
     }
   }
+  async isChild(id) {
+    if (this.files.get(id)?.events.subsession) return true;
+    const dir = this.v.Uri.joinPath(this.uri, id);
+    try {
+      const st = await this.io(() => this.v.workspace.fs.stat(dir));
+      if (st.type !== this.v.FileType.Directory) return;
+      const meta = await this.metadata(dir);
+      if (meta) return isSubsession(meta);
+    } catch (e) {
+      if (missing(e)) return;
+      throw e;
+    }
+  }
   async read(id, epoch) {
     const {
       workspace: { fs },
@@ -262,13 +275,28 @@ class RemoteListener {
     const limit = (this.options.maxMiB?.() || 8) * 1024 * 1024;
     const large = st.size > limit;
     if (old && old.size === st.size && old.mtime === st.mtime && !large && !old.large) return;
-    const rec = old || { events: new Events(), tail: Buffer.alloc(0), size: 0, active: 0 };
+    const rec = old || {
+      events: new Events(() => this.options.notifyWorkflowSubsessions?.() === true),
+      tail: Buffer.alloc(0), size: 0, active: 0,
+    };
     const baseline = !old && !this.ready;
     const events = [];
     let meta;
-    if (large) {
+    // Inspect metadata before any whole-file transfer, even with titles hidden.
+    // Normal SSH baselines only need the file size and modification time.
+    if (!rec.events.suppressed && (large || (!baseline && st.size))) {
       meta = await this.metadata(dir);
-      if (!current() || !meta?.status) return;
+      if (!current()) return;
+      rec.events.subsession ||= isSubsession(meta);
+    }
+    if (rec.events.suppressed) {
+      rec.events.begin();
+      rec.tail = Buffer.alloc(0);
+      rec.skip = false;
+      rec.marker = undefined;
+      rec.status = undefined;
+    } else if (large) {
+      if (!meta?.status) return;
       const status = meta.status;
       const kind = {
         completed: 'completed',
@@ -314,13 +342,6 @@ class RemoteListener {
       }
       st = { ...st, size: buf.length };
       rec.marker = fingerprint(buf, st.size);
-      if (events.length && this.options.titles?.() !== false) {
-        try {
-          meta = await this.metadata(dir);
-        } catch {
-          /* retain events even if title unavailable */
-        }
-      }
     } else if (!st.size) {
       rec.events.begin();
       rec.tail = Buffer.alloc(0);
@@ -331,6 +352,7 @@ class RemoteListener {
     if (!baseline && (st.size !== rec.size || st.mtime !== rec.mtime)) rec.active = Date.now();
     Object.assign(rec, { size: st.size, mtime: st.mtime, large });
     this.files.set(id, rec);
+    if (rec.events.suppressed) return;
     const title =
       this.options.titles?.() !== false && typeof meta?.title === 'string'
         ? meta.title.slice(0, 512)
@@ -338,7 +360,7 @@ class RemoteListener {
     for (const e of events) {
       if (!current()) return;
       this.metrics.events++;
-      this.send({ ...e, id, title, ssh: true });
+      this.send({ ...e, id, title, ssh: true, subsession: rec.events.subsession });
     }
   }
 }

@@ -90,6 +90,12 @@ class Merge {
     for (const r of this.rows) clearTimeout(r.timer);
     this.rows = [];
   }
+  forgetChildren() {
+    this.rows = this.rows.filter((row) => {
+      if (row.subsession) clearTimeout(row.timer);
+      return !row.subsession;
+    });
+  }
   add(item) {
     if (this.stopped) return;
     if (!['completed', 'ended', 'failed', 'cancelled'].includes(item.kind)) return this.send(item);
@@ -116,7 +122,7 @@ class Merge {
       if (match.timer) this.send(item);
       return;
     }
-    const row = { id: item.id, hook: item.hook, key, at: item.at, arrived: now };
+    const row = { id: item.id, hook: item.hook, key, at: item.at, arrived: now, subsession: item.subsession };
     this.rows.push(row);
     if (this.rows.length > 2048 && !this.rows[0].timer) this.rows.shift();
     if (!item.hook) return this.send(item);

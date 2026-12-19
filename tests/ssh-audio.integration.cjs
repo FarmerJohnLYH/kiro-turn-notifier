@@ -42,8 +42,10 @@ except FileNotFoundError:
 `;
 const quoted = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 let sshRequests = 0;
+let childReads = 0;
 async function remote(op, uri, value = '') {
   const name = typeof uri === 'string' ? uri : uri.path;
+  if (op === 'read' && name.endsWith('/sess_STEP/messages.jsonl')) childReads++;
   const payload = Buffer.from(JSON.stringify([op, name, value])).toString('base64');
   sshRequests++;
   try {
@@ -168,6 +170,19 @@ async function main() {
     const listener = instance.active[0];
     await listener.busy;
     assert.ok(listener.ready);
+    const step = path.join(root.path, 'sess_STEP');
+    const stepLog = path.join(step, 'messages.jsonl');
+    const turn = (id) => JSON.stringify({ id, payload: { type: 'turn_end', turnId: id, stopReason: 'end_turn' } }) + '\n';
+    await remote('mkdir', step);
+    await remote('write', path.join(step, 'session.json'), JSON.stringify({
+      title: 'Workflow task',
+      _meta: { kiro: { serverSession: { role: 'workflow-step', ownerSessionId: 'sess_AUDIO' } } },
+    }));
+    await remote('write', stepLog, turn('child'));
+    await listener.scan();
+    assert.equal(childReads, 0);
+    assert.equal(messages.length, 0);
+    assert.equal(instance.history.length, 0);
     const results = [];
     for (const [style, value] of [[undefined,undefined],['bell',100],['bell',25],['soft',60],['digital',60],['chime',60],['chime',0]]) {
       if (style === undefined) delete prefs.soundStyle; else prefs.soundStyle = style;
@@ -194,6 +209,7 @@ async function main() {
     assert.equal(p0.nonzero, 0);
     assert.equal(instance.history.length, 7);
     assert.equal(logs.filter((s) => s.includes('本机提示音已调用 paplay')).length, 6);
+    assert.equal(childReads, 0);
     assert.ok(sshRequests >= 15);
     console.log('PASS: real SSH requests=' + sshRequests + ', notifications=7, real paplay outputs=6, all four sounds matched, 0% silent');
   } finally {

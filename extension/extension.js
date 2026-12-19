@@ -82,6 +82,12 @@ function attach(v, context, base, opts = {}) {
   };
   const config = () => v.workspace.getConfiguration('kiroTurn');
   const titles = () => !opts.protectTitle && !config().get('hideTitle', false);
+  const notifyWorkflowSubsessions = () => config().get('notifyWorkflowSubsessions', false) === true;
+  let childrenSince = 0;
+  function allow(item) {
+    if (!item.subsession && item.kind !== 'subagent') return true;
+    return notifyWorkflowSubsessions() && (item.at ?? Date.now()) >= childrenSince;
+  }
   const crewOptions = () => context.globalState?.get('kiroTurn.crew') || {};
   let muted = false,
     gen = 0,
@@ -161,6 +167,7 @@ function attach(v, context, base, opts = {}) {
         },
         {
           titles,
+          notifyWorkflowSubsessions,
         },
       );
       crew = c;
@@ -248,7 +255,7 @@ function attach(v, context, base, opts = {}) {
     return [label(x), source(x)].filter(Boolean).join(' · ');
   }
   function show(item) {
-    if (disposed) return;
+    if (disposed || !allow(item)) return;
     const ticket = gen;
     // Only keep a title, ID and event metadata. Do not retain question or reply previews.
     const { detail, ...entry } = item;
@@ -293,28 +300,38 @@ function attach(v, context, base, opts = {}) {
     const project = folders.length === 1 ? folders[0].name : v.workspace.name || folders[0].name;
     const options = {
       titles,
+      notifyWorkflowSubsessions,
       refresh: render,
       log,
     };
     const ticket = gen;
     const host = target?.alias;
-    const notify = (x) => {
-      if (ticket === gen) show({ ...x, project, host });
-    };
     let listener;
+    const notify = (x) => {
+      if (ticket === gen && !disposed) show({ ...x, project, host });
+    };
     merge = new Merge(notify, target ? 5500 : 1600);
     const feed = (x) => {
-      if (ticket === gen) merge.add(x);
+      if (ticket === gen && !disposed && allow(x)) merge.add(x);
     };
     if (v.workspace.fs && v.Uri?.joinPath)
       for (const f of folders) {
-        const h = new Signals(v, f.uri, (x) => {
+        const h = new Signals(v, f.uri, async (x) => {
           if (ticket !== gen || disposed) return;
-          feed({ ...x, ssh: !!target, folder: f.uri });
+          const enabled = notifyWorkflowSubsessions();
           if (target && listener) {
             listener.dirty.add(x.id);
             void listener.scan(false);
           } else if (listener) listener.request();
+          // Legacy hooks only carry an ID. Exclude unclassified/child markers
+          // before pairing so a rejected marker cannot consume a later turn.
+          try {
+            const child = await listener?.isChild(x.id);
+            if (child !== false && !enabled) return;
+            feed({ ...x, ssh: !!target, folder: f.uri, subsession: child !== false });
+          } catch {
+            log('无法确认 Stop Hook 的会话类型，等待会话日志');
+          }
         });
         signals.push(h);
         h.start();
@@ -505,6 +522,16 @@ function attach(v, context, base, opts = {}) {
     v.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('kiroTurn.hideTitle') && !titles()) {
         for (const entry of history) entry.title = '';
+      }
+      if (e.affectsConfiguration('kiroTurn.notifyWorkflowSubsessions')) {
+        if (notifyWorkflowSubsessions()) childrenSince = Date.now();
+        else {
+          merge?.forgetChildren();
+          for (let i = history.length - 1; i >= 0; i--)
+            if (!allow(history[i])) history.splice(i, 1);
+        }
+        for (const listener of active) void listener.scan();
+        void crew?.scan();
       }
       if (e.affectsConfiguration('kiroTurn')) render();
     }),

@@ -206,6 +206,54 @@ test('big logs follow status only and skip raw transcript', async () => {
   a.ok(got[0].generic);
   a.ok(r.metrics.bytes < 1000);
 });
+test('SSH skips workflow transcripts even with titles hidden, preserving user branches', async () => {
+  const { r, root, api, put, meta, log, got } = mock();
+  r.options.titles = () => false;
+  const reads = [];
+  const read = api.readFile;
+  api.readFile = async (u) => {
+    if (u.path.endsWith('/messages.jsonl')) reads.push(u.path);
+    return read(u);
+  };
+  put(meta, JSON.stringify({
+    parentSessionId: 'origin', createdReason: 'rewind', workflowsEnabled: true,
+  }));
+  await r.scan();
+  const children = [
+    { _meta: { kiro: { workflow: { workflowId: 'wf', type: 'step' } } } },
+    { _meta: { kiro: { serverSession: { role: 'workflow-step' } } } },
+    { _meta: { kiro: { serverSession: { role: 'subagent' } } } },
+    { createdReason: 'subagent' },
+  ];
+  for (const [i, child] of children.entries()) {
+    const dir = joinPath(root, 'sess_child' + i);
+    put(dir);
+    put(joinPath(dir, 'session.json'), JSON.stringify(child));
+    put(joinPath(dir, 'messages.jsonl'), end('child' + i));
+  }
+  put(log, end('main'));
+  await r.scan();
+  await r.scan();
+  a.deepEqual(reads, [log.path]);
+  a.deepEqual(got.map((x) => [x.id, x.title]), [['sess_A', '']]);
+});
+test('SSH large-log status changes respect the workflow opt-in', async () => {
+  const { r, put, meta, log, got } = mock();
+  r.options.maxMiB = () => 0.25;
+  put(log, 'X'.repeat(300000));
+  const change = async (status) => {
+    put(meta, JSON.stringify({ status, _meta: { kiro: { workflow: { workflowId: 'wf' } } } }));
+    await r.scan();
+  };
+  await change('in_progress');
+  await change('waiting_on_user');
+  await change('failed');
+  a.equal(got.length, 0);
+  r.options.notifyWorkflowSubsessions = () => true;
+  await change('in_progress');
+  await change('completed');
+  a.deepEqual(got.map((x) => x.kind), ['completed']);
+});
 test('missing dir later appears, polling with no watcher still delivers', async () => {
   const { r, root, data, put, log, got, v } = mock();
   data.delete(root.path);
@@ -330,6 +378,30 @@ test('Stop paired with logs in either order, including late SSH delivery and rap
   await sleep(20);
   a.equal(got.length, 5);
 });
+test('Crew ignores agent-created dashboard chats but keeps the result in the user chat', async (t) => {
+  const dir = temp(t), got = [];
+  let enabled = false;
+  const l = new CrewListener(dir, (x) => got.push(x), {
+    notifyWorkflowSubsessions: () => enabled, titles: () => false,
+  });
+  t.after(() => l.dispose());
+  const write = (id, meta, reply) => fs.writeFileSync(
+    path.join(dir, 'dashboard_' + id + '.jsonl'),
+    [{ _type: 'metadata', ...meta }, { role: 'assistant', ts: Date.now(), content: reply,
+      meta: { kind: 'workflow_result' } }].map((x) => JSON.stringify(x)).join('\n'),
+  );
+  await l.scan();
+  write('chat-2-100', { created_by: 'chat-1' }, 'internal');
+  write('chat-1-200', { forked_from: 'older', nest_parent: 'folder' }, 'final');
+  await l.scan();
+  a.deepEqual(got.map((x) => x.id), ['chat-1-200']);
+  enabled = true;
+  await l.scan();
+  a.equal(got.length, 1);
+  write('chat-2-100', { created_by: 'chat-1' }, 'next result');
+  await l.scan();
+  a.deepEqual(got.map((x) => x.id), ['chat-1-200', 'chat-2-100']);
+});
 test('Crew handles 300 old replies, rewritten files, streaming and privacy', async (t) => {
   const dir = temp(t),
     file = path.join(dir, 'dashboard_chat-2-12345.jsonl'),
@@ -372,11 +444,19 @@ function attached(t, opts = {}) {
     messages = [],
     noop = { dispose() {} };
   const bar = { ...noop, show() {}, hide() {} };
-  let theme;
+  let theme, changed;
+  const settings = {};
+  const set = (key, value) => {
+    settings[key] = value;
+    changed({ affectsConfiguration: (k) => k === 'kiroTurn' || k === 'kiroTurn.' + key });
+  };
   Object.assign(v.workspace, {
     workspaceFolders: [{ uri: folder, name: 'Work' }],
-    getConfiguration: () => ({ get: (k, d) => d }),
-    onDidChangeConfiguration: () => noop,
+    getConfiguration: () => ({ get: (k, d) => settings[k] ?? d }),
+    onDidChangeConfiguration: (fn) => {
+      changed = fn;
+      return noop;
+    },
     onDidChangeWorkspaceFolders: () => noop,
   });
   v.extensions = { getExtension: () => undefined };
@@ -405,7 +485,7 @@ function attached(t, opts = {}) {
   };
   const instance = attach(v, ctx, '/unused', opts);
   t.after(() => ctx.subscriptions.forEach((s) => s.dispose()));
-  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme };
+  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme, set };
 }
 test('native VS Code SSH terminal uses fixed argv and remote cwd; IDE uses session command', async (t) => {
   const { v, instance, folder, calls, log, put, messages } = attached(t);
@@ -481,6 +561,79 @@ test('SSH host receives one click target from Stop, watcher and polling', async 
   a.equal(calls.length, 1);
   a.equal(instance.history.length, 1);
   a.equal(instance.history[0].kind, 'completed');
+});
+
+test('SSH workflow setting toggles live without replaying skipped turns', async (t) => {
+  const sounds = [];
+  const { instance, set, root, put, messages } = attached(t, { play: (style) => sounds.push(style) });
+  await instance.active[0].busy;
+  const dir = joinPath(root, 'sess_step'), file = joinPath(dir, 'messages.jsonl');
+  put(dir);
+  const step = { _meta: { kiro: { workflow: { workflowId: 'wf' } } } };
+  put(joinPath(dir, 'session.json'), JSON.stringify(step));
+  put(file, end('skip'));
+  await instance.active[0].scan();
+  a.equal(instance.history.length, 0);
+  set('notifyWorkflowSubsessions', true);
+  await instance.active[0].scan();
+  put(file, end('skip') + end('new'));
+  await instance.active[0].scan();
+  a.deepEqual(instance.history.map((x) => x.turnId), ['new']);
+  set('notifyWorkflowSubsessions', false);
+  put(file, end('skip') + end('new') + end('silent'));
+  await instance.active[0].scan();
+  a.ok(!instance.history.some((x) => x.turnId === 'silent'));
+  a.equal(messages.length, 1);
+  a.equal(sounds.length, 1);
+});
+test('SSH Stop fallback cannot reintroduce a filtered workflow session', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sounds = [];
+  const { instance, root, folder, put, watchers, messages } =
+    attached(t, { play: (style) => sounds.push(style) });
+  await instance.active[0].busy;
+  const dir = joinPath(root, 'sess_step');
+  put(dir);
+  put(joinPath(dir, 'session.json'), JSON.stringify({
+    _meta: { kiro: { serverSession: { role: 'workflow-step', ownerSessionId: 'sess_A' } } },
+  }));
+  const signals = joinPath(folder, '.kiro/turn-notifier/signals');
+  put(signals);
+  for (const id of ['sess_step', 'sess_A'])
+    put(joinPath(signals, Date.now() + '-123456abcdef-x-' + id + '.done'), '');
+  watchers[0].create();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(5600);
+  await new Promise(setImmediate);
+  a.deepEqual(instance.history.map((x) => x.id), ['sess_A']);
+  a.equal(messages.length, 1);
+  a.equal(sounds.length, 1);
+});
+
+test('enabling child sessions skips queued old steps and never loses the next turn to a muted Stop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { instance, root, folder, put, watchers, set, messages } = attached(t);
+  const listener = instance.active[0];
+  await listener.busy;
+  const dir = joinPath(root, 'sess_step');
+  put(dir);
+  put(joinPath(dir, 'session.json'), JSON.stringify({ createdReason: 'subagent' }));
+  const signals = joinPath(folder, '.kiro/turn-notifier/signals');
+  put(signals);
+  put(joinPath(signals, Date.now() + '-123456abcdef-x-sess_step.done'), '');
+  watchers[0].create();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(5600);
+  await new Promise(setImmediate);
+  const file = joinPath(dir, 'messages.jsonl');
+  const before = JSON.stringify({ timestamp: Date.now() - 1000, ...JSON.parse(end('old')) }) + '\n';
+  put(file, before);
+  set('notifyWorkflowSubsessions', true);
+  await listener.busy;
+  put(file, before + end('new'));
+  await listener.scan();
+  a.deepEqual(instance.history.map((x) => x.turnId), ['new']);
+  a.equal(messages.length, 1);
 });
 
 test('Linux SSH session notifications play through the local UI host', async (t) => {

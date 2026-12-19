@@ -3,7 +3,7 @@
   "publisher": "YuanhaoLiu",
   "displayName": "Kiro Turn Notifier",
   "description": "在 Kiro IDE 和 VS Code 提醒 Kiro 会话进度，支持本机、Remote SSH、Stop Hook 和 Crew 聊天。",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -112,6 +112,13 @@
           "scope": "application",
           "order": 5,
           "description": "隐藏通知和最近会话中的标题，改用会话短编号。"
+        },
+        "kiroTurn.notifyWorkflowSubsessions": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "order": 6,
+          "description": "读取并提醒工作流（Workflows）和子代理的子会话。默认只提醒主会话，忽略子任务的弹窗、提示音和最近记录。"
         }
       }
     }

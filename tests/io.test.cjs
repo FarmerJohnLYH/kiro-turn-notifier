@@ -45,6 +45,81 @@ test('activation ignores history, new session observed once', async (t) => {
     ['sess_new'],
   );
 });
+function workflowStep(root, id, data) {
+  const file = session(root, id, data);
+  fs.writeFileSync(path.join(root, id, 'session.json'), JSON.stringify({
+    title: '内部任务',
+    _meta: { kiro: {
+      serverSession: { role: 'workflow-step', ownerSessionId: 'sess_main' },
+      workflow: { workflowId: 'wf', nodeId: id, type: 'step' },
+    } },
+  }));
+  return file;
+}
+test('local workflow transcripts are skipped at startup and on changes until explicitly enabled', async (t) => {
+  const root = tmp(t), got = [];
+  const file = workflowStep(root, 'sess_child', line('history'));
+  let enabled = false;
+  const l = new Listener(root, (x) => got.push(x), {
+    notifyWorkflowSubsessions: () => enabled, titles: () => false,
+  });
+  t.after(() => l.dispose());
+  await l.scan();
+  fs.appendFileSync(file, line('skip') + line('fail', { stopReason: 'error' }));
+  await l.scan();
+  a.equal(l.metrics.bytes, 0);
+  a.ok(await l.isChild('sess_child'));
+  enabled = true;
+  await l.scan();
+  a.equal(got.length, 0);
+  const data = line('new', { turnId: 'new' });
+  fs.appendFileSync(file, data);
+  await l.scan();
+  enabled = false;
+  fs.appendFileSync(file, line('late'));
+  await l.scan();
+  a.equal(l.metrics.bytes, Buffer.byteLength(data));
+  a.deepEqual(got.map((x) => [x.id, x.turnId, x.title]), [['sess_child', 'new', '']]);
+});
+test('a workflow stamp in the log protects a session with damaged metadata', async (t) => {
+  const { root, listener, received } = await fixture(t);
+  const stamp = { _meta: { kiro: { workflow: { workflowId: 'wf' } } }, payload: { type: 'turn_start' } };
+  const f = session(root, 'sess_step', JSON.stringify(stamp) + '\n' + line('end'));
+  fs.writeFileSync(path.join(root, 'sess_step', 'session.json'), '{');
+  await listener.scan();
+  const bytes = listener.metrics.bytes;
+  fs.appendFileSync(f, line('another'));
+  await listener.scan();
+  a.equal(listener.metrics.bytes, bytes);
+  a.equal(received.length, 0);
+});
+test('parallel workflow steps leave only the main result and follow-up in the UI', async (t) => {
+  const { api, popup, sounds, calls } = host(t);
+  const l = api.active[0];
+  await until(() => l.ready);
+  const root = l.root;
+  for (let i = 0; i < 40; i++)
+    workflowStep(root, 'sess_step_' + i, line('approval', {
+      toolCallId: 'q', interactionType: 'tool_approval',
+    }, 'pending_interaction') + line('done', { stopReason: i % 2 ? 'error' : 'end_turn' }));
+  const first = line('summary', { subSessionId: 'sess_step_0' }, 'sub_agent_complete') +
+    line('main', { turnId: 'main' });
+  const file = session(root, 'sess_main', first);
+  fs.writeFileSync(path.join(root, 'sess_main', 'session.json'), JSON.stringify({
+    title: 'Review workflow steps', workflowsEnabled: true, parentSessionId: 'src', createdReason: 'tangent',
+  }));
+  await l.scan();
+  a.equal(l.metrics.bytes, Buffer.byteLength(first));
+  a.equal(popup.length, 1);
+  popup[0].click();
+  await sleep(0);
+  a.equal(calls[0][1], 'sess_main');
+  fs.appendFileSync(file, line('followup', { turnId: 'followup' }));
+  await l.scan();
+  a.deepEqual(api.history.map((x) => x.turnId), ['followup', 'main']);
+  a.equal(sounds.length, 2);
+  a.equal(popup.length, 2);
+});
 test('file replaced atomically with one new event', async (t) => {
   const { file, received, listener } = await fixture(t, line('old'));
   fs.writeFileSync(file + '.new', line('old') + line('fresh'));
@@ -388,7 +463,10 @@ test('config manifest and runtime command names agree', (t) => {
     'kiroTurn.soundStyle': 'bell',
     'kiroTurn.volume': 60,
     'kiroTurn.hideTitle': false,
+    'kiroTurn.notifyWorkflowSubsessions': false,
   });
+  a.equal(props['kiroTurn.notifyWorkflowSubsessions'].scope, 'application');
+  a.equal(props['kiroTurn.notifyWorkflowSubsessions'].type, 'boolean');
   a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history']);
 });
 test('busy scan coalesces changes, no overlapping duplicate reads', async (t) => {
@@ -441,7 +519,7 @@ test('only three top-level menu actions, native settings only', async (t) => {
   a.equal(calls.length, 0);
 });
 test('distinct icons, no redundant event text, one explicit action per popup', async (t) => {
-  const { api, popup, cmd, v } = host(t);
+  const { api, popup, cmd, v } = host(t, { notifyWorkflowSubsessions: true });
   for (const [kind, icon, button, extra] of [
     ['completed', '✅', '打开会话'],
     ['approval', '🔐', '查看请求'],

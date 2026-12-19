@@ -184,3 +184,13 @@ Unpacked VSIX monitor results (60% volume):
 | chime | 7512 | 0.991 |
 
 Bell at 100%/25% recorded peaks of 12520/3130, respectively. Chime at 0% produced entirely zero PCM. No real editor GUI or physical speaker was used.
+
+## 1.1.0 — Workflow notifications
+
+[VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.1.0.vsix) · SHA-256 `b4e25de5fb1f1bdde017eee2a8f78247c27305389bd307deb496b87fbfe79584`
+
+- `kiroTurn.notifyWorkflowSubsessions` defaults to `false`. The local and SSH readers inspect `session.json` before opening changed transcripts. Tests cover `_meta.kiro.workflow`, server roles `workflow-step` and `subagent`, and `createdReason: subagent`. Workflow progress in the parent, user-created branches, and final turns with no new user prompt stay visible. Crew checks the dashboard header for a creator.
+- With 40 synthetic workflow children, the local listener read only the main transcript. The main result and follow-up each produced one popup and one sound. SSH tests cover hidden titles, large logs, opt-in during a session, and existing Stop markers with no transcript. If a bare Stop marker cannot be classified, the default mode waits for the session log. Legacy logs without any child markers retain normal turn detection.
+- On Linux x64, `node --test tests/*.test.cjs` passed 107/107 against source and unpacked VSIX. The Kiro 1.7.54 command line upgraded a separate profile from 1.0.4 to 1.1.0. The installed scripts, settings, icon and audio matched the build. Its bundled Node 24.22.3 passed the same tests with `--preserve-symlinks` for the installed extension directory.
+- `bash tests/ssh-audio.integration.sh` passed against source and unpacked VSIX. Each run used 89 real loopback SSH requests and read zero bytes from the workflow step transcript. Seven main notifications produced six local PulseAudio playbacks across the four styles and silence at 0% volume.
+- Tests used synthetic conversations and an editor API adapter. Live signed-in workflows, GUI clicks and physical speakers were outside this run.
