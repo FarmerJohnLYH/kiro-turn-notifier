@@ -36,6 +36,8 @@ function sshWindow(v, folders) {
     uri,
     key,
     alias: clean(alias, 32),
+    // A masked display alias can collide across usernames or authorities.
+    settingKey: raw && raw === alias ? raw : '#' + hostKey,
     store: 'kiroTurn.ssh.' + hostKey,
     auto: home ? path.join(home, '.kiro', 'sessions') : undefined,
   };
@@ -51,7 +53,7 @@ function validatePath(s) {
     return '请输入远端绝对路径，例如 /home/dev/.kiro/sessions，或留空恢复自动识别。';
 }
 function remoteUri(target, folder) {
-  if (!folder || validatePath(folder)) return;
+  if (typeof folder !== 'string' || !folder.trim() || validatePath(folder)) return;
   return target.uri.with({ path: path.join(folder, target.key), query: '', fragment: '' });
 }
 
@@ -157,7 +159,6 @@ class RemoteListener {
     });
     await this.busy;
     this.busy = undefined;
-    if (!this.stopped) this.options.refresh?.();
     if (this.again && !this.stopped) {
       this.again = false;
       void this.scan();

@@ -2,7 +2,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const { rootKey, clean } = require('./events');
-const { RemoteListener, sshWindow, remoteUri, validatePath } = require('./remote');
+const { RemoteListener, sshWindow, remoteUri } = require('./remote');
 const { CrewListener, crewLink } = require('./crew');
 const { Listener } = require('./listener');
 const { makeSound, normalizeVolume, normalizeStyle } = require('./sound');
@@ -104,21 +104,28 @@ async function openChat(v, item, log = () => {}, current = () => true) {
   );
   return false;
 }
-function decision(x, config, focused, muted) {
+function decision(x, config, focused) {
   const completion = x.kind === 'completed' || x.kind === 'ended' || x.crew;
   const mode = config.get('completion', 'always');
   const popup =
-    !muted &&
+    mode !== 'silent' &&
     !['cancelled', 'subagent'].includes(x.kind) &&
     (!completion || mode === 'always' || (mode === 'background' && !focused));
-  return { popup, sound: popup && config.get('sound', true) && normalizeVolume(config.get('volume', 60)) > 0 };
+  return { popup, sound: popup && normalizeVolume(config.get('volume', 60)) > 0 };
 }
 // Read only explicit user values once. Never copy untrusted workspace settings or edit old keys.
 async function importPreferences(v, context) {
   const state = context.globalState;
-  if (state.get('kiroTurn.importedA')) return;
   const cfg = v.workspace.getConfiguration('kiroTurn');
   const old = (key) => cfg.inspect(key)?.globalValue;
+  // Existing 1.1.2 users already ran the original migration. Preserve their
+  // mute preference once, even when an earlier nonzero volume was stored.
+  if (!state.get('kiroTurn.volumeImported')) {
+    if (old('sound') === false && old('volume') !== 0)
+      await cfg.update('volume', 0, v.ConfigurationTarget.Global);
+    await state.update('kiroTurn.volumeImported', true);
+  }
+  if (state.get('kiroTurn.importedA')) return;
   const set = async (key, value) => {
     if (old(key) === undefined) await cfg.update(key, value, v.ConfigurationTarget.Global);
   };
@@ -151,8 +158,7 @@ function attach(v, context, base, opts = {}) {
     return notifyWorkflowSubsessions() && (item.at ?? Date.now()) >= childrenSince;
   }
   const crewOptions = () => context.globalState?.get('kiroTurn.crew') || {};
-  let muted = false,
-    gen = 0,
+  let gen = 0,
     navigation = 0,
     disposed = false;
   // remoteName describes the window, not where this extension is running.
@@ -220,104 +226,32 @@ function attach(v, context, base, opts = {}) {
     );
     if (fallback === '用 CLI 恢复' && cliId(item) && current()) return navigate(item, fallback);
   }
-  function toggleCrew() {
-    if (crew) {
+  function syncCrew() {
+    const enabled = !remoteHost && config().get('crewEnabled', false) === true;
+    if (enabled === Boolean(crew)) return;
+    if (!enabled) {
       crew.dispose();
       crew = undefined;
       for (let i = history.length - 1; i >= 0; i--) if (history[i].crew) history.splice(i, 1);
-    } else {
-      const custom = (crewOptions().home || '').trim();
-      if (custom && !path.isAbsolute(custom)) {
-        void v.window.showWarningMessage('Crew 数据目录需要本机绝对路径。');
-        return;
-      }
-      const home = process.env.KIROCREW_HOME;
-      const dir =
-        custom || (home && path.isAbsolute(home) ? home : path.join(path.dirname(base), 'crew'));
-      const c = new CrewListener(
-        path.join(dir, 'sessions'),
-        (x) => {
-          if (c === crew) show(x);
-        },
-        {
-          titles,
-          notifyWorkflowSubsessions,
-        },
-      );
-      crew = c;
-      c.start();
+      return;
     }
-    render();
-    v.window.setStatusBarMessage(
-      crew ? '已在本窗口开启本机 Crew 聊天提醒' : '已关闭本机 Crew 聊天提醒',
-      3500,
+    const custom = crewOptions().home;
+    const home = process.env.KIROCREW_HOME;
+    const dir = [custom, home].find((s) => typeof s === 'string' && path.isAbsolute(s))
+      || path.join(path.dirname(base), 'crew');
+    const listener = new CrewListener(
+      path.join(dir, 'sessions'),
+      (x) => {
+        // The machine setting applies to multiple windows. Only the last
+        // active window delivers the same local Crew reply.
+        if (listener === crew && v.window.state.active !== false) show(x);
+      },
+      { titles, notifyWorkflowSubsessions },
     );
+    crew = listener;
+    crew.start();
   }
-  async function crewMenu() {
-    const old = crewOptions();
-    const choice = await v.window.showQuickPick(
-      [
-        {
-          label: crew ? '关闭本机 Crew 提醒' : '开启本机 Crew 提醒',
-          description: '仅当前窗口',
-          key: 'toggle',
-        },
-        { label: '本机数据目录', description: old.home || '自动识别', key: 'home' },
-        { label: '本机端口', description: String(old.port ?? 5476), key: 'port' },
-      ],
-      { title: 'Kiro Crew' },
-    );
-    if (!choice || disposed) return;
-    if (choice.key === 'toggle') return toggleCrew();
-    const dir = choice.key === 'home';
-    const validateInput = (input) => {
-      const val = input.trim();
-      if (!val) return;
-      if (dir) return !path.isAbsolute(val) ? '请输入本机绝对路径。' : undefined;
-      if (!/^\d+$/.test(val) || Number(val) < 1 || Number(val) > 65535) return '端口范围为 1–65535。';
-    };
-    const answer = await v.window.showInputBox({
-      title: dir ? 'Crew 数据目录' : 'Crew 端口',
-      value: dir ? old.home || '' : String(old.port ?? 5476),
-      prompt: dir ? '包含 sessions 的目录，留空恢复自动识别。' : '留空恢复为 5476。',
-      validateInput,
-    });
-    if (answer === undefined || disposed || validateInput(answer)) return;
-    const val = answer.trim();
-    await context.globalState.update('kiroTurn.crew', {
-      ...old,
-      [choice.key]: dir ? val : Number(val) || 5476,
-    });
-    if (crew && dir && !disposed) {
-      toggleCrew();
-      toggleCrew();
-    }
-  }
-  const bar = v.window.createStatusBarItem(v.StatusBarAlignment.Right, 60);
-  bar.command = 'kiroTurn.menu';
-  function render() {
-    bar.text = muted
-      ? '$(bell-slash) Kiro'
-      : target && !active.length
-        ? '$(warning) Kiro SSH'
-        : '$(bell) Kiro';
-    bar.tooltip =
-      (muted ? '已暂停 · ' : '') +
-      (target
-        ? 'SSH · ' + target.alias + ' · ' + (active[0]?.info || '请设置远程会话目录')
-        : 'Kiro 通知 · 打开菜单');
-    bar.accessibilityInformation = {
-      label:
-        'Kiro 通知' +
-        (muted ? '已暂停' : '') +
-        '，最近 ' +
-        history.length +
-        ' 条事件' +
-        (target ? '，SSH ' + target.alias : ''),
-    };
-    if (active.length || target || crew) bar.show();
-    else bar.hide();
-  }
+
   function label(x) {
     const title = titles() ? clean(x.title, 65) : '';
     return eventIcon(x) + ' ' + (title || '#' + x.id.slice(-6));
@@ -336,11 +270,10 @@ function attach(v, context, base, opts = {}) {
     if (!titles()) entry.title = '';
     history.unshift(entry);
     if (history.length > 50) history.pop();
-    render();
     const cfg = config();
-    const d = decision(entry, cfg, v.window.state.focused, muted);
+    const d = decision(entry, cfg, v.window.state.focused);
     log(entry.kind + ' popup=' + d.popup + ' sound=' + d.sound);
-    if (d.sound) play(normalizeStyle(cfg.get('soundStyle', 'bell')), normalizeVolume(cfg.get('volume', 60)));
+    if (d.sound && !opts.protectSound) play(normalizeStyle(cfg.get('soundStyle', 'bell')), normalizeVolume(cfg.get('volume', 60)));
     if (!d.popup) return;
     const message = messageFor(entry);
     const action = primary(entry);
@@ -356,6 +289,21 @@ function attach(v, context, base, opts = {}) {
       })
       .catch(() => log('通知调用失败'));
   }
+  function sessionUri() {
+    const paths = config().get('sshSessionDirectories', {});
+    if (paths && typeof paths === 'object' && !Array.isArray(paths)) {
+      for (const key of [target.uri.authority, target.settingKey]) {
+        if (!Object.hasOwn(paths, key)) continue;
+        const value = paths[key];
+        // An explicit blank resets to automatic detection, even for upgrades.
+        return remoteUri(target, value === '' ? target.auto : value);
+      }
+    }
+    return remoteUri(target, context.globalState?.get(target.store) || target.auto);
+  }
+  function openDirectorySettings() {
+    return v.commands.executeCommand('workbench.action.openSettings', '@id:kiroTurn.sshSessionDirectories');
+  }
   function init() {
     gen++;
     merge?.dispose();
@@ -368,14 +316,12 @@ function attach(v, context, base, opts = {}) {
       !folders.length ||
       (!target && (v.env.remoteName || folders.some((f) => f.uri.scheme !== 'file')))
     ) {
-      render();
       return;
     }
     const project = folders.length === 1 ? folders[0].name : v.workspace.name || folders[0].name;
     const options = {
       titles,
       notifyWorkflowSubsessions,
-      refresh: render,
       log,
     };
     const ticket = gen;
@@ -411,17 +357,16 @@ function attach(v, context, base, opts = {}) {
         h.start();
       }
     if (target) {
-      const dir = remoteUri(target, context.globalState?.get(target.store) || target.auto);
+      const dir = sessionUri();
       if (!dir) {
-        render();
-        void Promise.resolve(
-          v.window.showInformationMessage(
-            'Kiro SSH 无法从项目路径确定远端主目录。请指定远程会话目录。',
-            '设置目录',
-          ),
-        ).then((a) => {
-          if (a === '设置目录' && ticket === gen && !disposed) return remotePath();
-        });
+        if (config().get('completion', 'always') !== 'silent') {
+          void Promise.resolve(v.window.showInformationMessage(
+            '请为 SSH 主机 ' + target.settingKey + ' 设置有效的会话目录。',
+            '打开设置',
+          )).then((answer) => {
+            if (answer === '打开设置' && ticket === gen && !disposed) return openDirectorySettings();
+          }).catch(() => log('无法打开 SSH 会话目录设置'));
+        }
         return;
       }
       listener = new RemoteListener(v, dir, feed, options);
@@ -431,7 +376,6 @@ function attach(v, context, base, opts = {}) {
     }
     active.push(listener);
     listener.start();
-    render();
     log(target ? '已启动 SSH 工作区监听' : '已启动本地工作区监听');
   }
   async function hooks() {
@@ -463,27 +407,6 @@ function attach(v, context, base, opts = {}) {
       );
     }
   }
-  async function remotePath() {
-    if (!target) return v.window.showInformationMessage('请在 Remote SSH 窗口打开远程项目后再设置。');
-    const ticket = gen;
-    const value = await v.window.showInputBox({
-      title: 'Kiro SSH · ' + target.alias,
-      prompt:
-        '输入远程主机上的会话根目录绝对路径，留空恢复自动识别。可在远端终端执行 echo "$HOME/.kiro/sessions" 查看。',
-      placeHolder: '/home/dev/.kiro/sessions',
-      value: context.globalState.get(target.store) || target.auto || '',
-      validateInput: validatePath,
-      ignoreFocusOut: true,
-    });
-    if (value === undefined || ticket !== gen || disposed || validatePath(value.trim())) return;
-    await context.globalState.update(target.store, value.trim() || undefined);
-    if (ticket === gen && !disposed) init();
-  }
-  function toggle() {
-    muted = !muted;
-    render();
-    v.window.setStatusBarMessage(muted ? 'Kiro 通知已暂停，记录继续保留' : 'Kiro 通知已恢复', 2500);
-  }
   async function recent() {
     if (!history.length) {
       const a = await v.window.showInformationMessage('暂无会话动态。', '测试通知');
@@ -506,7 +429,6 @@ function attach(v, context, base, opts = {}) {
     if (action && ticket === gen && !disposed) await navigate(x, action);
   }
   async function check() {
-    render();
     const commands = await v.commands.getCommands(true);
     const ok = [VIEW, SWITCH].filter((k) => commands.includes(k));
     const desc = (crew ? [...active, crew] : active)
@@ -519,19 +441,20 @@ function attach(v, context, base, opts = {}) {
         ? 'SSH · 请先设置远程会话目录。'
         : '请打开受信任的本地项目或 Remote SSH 远程项目。';
     const action = await v.window.showInformationMessage(
-      msg + ' · Hook 信号 ' + signals.reduce((n, h) => n + h.count, 0),
+      msg + (target ? ' · SSH 主机标识 ' + target.settingKey : '') + ' · Hook 信号 ' + signals.reduce((n, h) => n + h.count, 0),
       '查看日志',
       ...(target ? ['设置远程会话目录'] : []),
     );
     if (action === '查看日志') output.show(true);
-    if (action === '设置远程会话目录') await remotePath();
+    if (action === '设置远程会话目录') await openDirectorySettings();
   }
   async function preview() {
     if (remoteHost)
       return v.window.showWarningMessage('提示音需要本机 UI 扩展。请在本机安装 Kiro Turn Notifier 并重载窗口。');
     const cfg = config();
     const volume = normalizeVolume(cfg.get('volume', 60));
-    if (cfg.get('sound', true) && !muted && volume > 0) play(normalizeStyle(cfg.get('soundStyle', 'bell')), volume);
+    if (!opts.protectSound && cfg.get('completion', 'always') !== 'silent' && volume > 0)
+      play(normalizeStyle(cfg.get('soundStyle', 'bell')), volume);
     const last = history[0];
     const ticket = gen;
     if (!last) {
@@ -545,53 +468,10 @@ function attach(v, context, base, opts = {}) {
     const pick = await v.window.showInformationMessage('测试通知 · ' + messageFor(last), primary(last));
     if (pick && ticket === gen && !disposed) await navigate(last, pick);
   }
-  async function tools() {
-    const ticket = gen;
-    const pick = await v.window.showQuickPick(
-      [
-        { label: '$(pulse) 监听状态', run: check },
-        { label: '$(bell) 测试通知', run: preview },
-        ...(target
-          ? [{ label: '$(remote) SSH 会话目录', description: target.alias, run: remotePath }]
-          : []),
-        { label: '$(plug) 项目 Stop Hook', run: hooks },
-        { label: '$(comment) 本机 Crew', description: crew ? '已开启' : '已关闭', run: crewMenu },
-      ],
-      { title: '连接与诊断' },
-    );
-    if (!disposed && gen === ticket) return pick?.run();
-  }
-  async function menu() {
-    const ticket = gen;
-    const pick = await v.window.showQuickPick(
-      [
-        { label: '$(history) 最近会话', run: recent },
-        {
-          label: muted ? '$(bell) 恢复提醒' : '$(bell-slash) 暂停提醒',
-          description: '仅当前窗口',
-          run: toggle,
-        },
-        { label: '$(tools) 连接与诊断', run: tools },
-      ],
-      { title: 'Kiro 通知' },
-    );
-    if (!disposed && gen === ticket) return pick?.run();
-  }
   context.subscriptions.push(
     output,
-    bar,
-    ...Object.entries({
-      recent,
-      menu,
-      tools,
-      check,
-      toggle,
-      preview,
-      remotePath,
-      toggleCrew,
-      hooks,
-    }).map(([key, fn]) => v.commands.registerCommand('kiroTurn.' + key, fn)),
-    ...(v.window.onDidChangeActiveColorTheme ? [v.window.onDidChangeActiveColorTheme(render)] : []),
+    ...Object.entries({ recent, preview, check, hooks }).map(([key, fn]) =>
+      v.commands.registerCommand('kiroTurn.' + key, fn)),
     v.workspace.onDidChangeWorkspaceFolders(init),
     v.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('kiroTurn.hideTitle') && !titles()) {
@@ -607,7 +487,9 @@ function attach(v, context, base, opts = {}) {
         for (const listener of active) void listener.scan();
         void crew?.scan();
       }
-      if (e.affectsConfiguration('kiroTurn')) render();
+      if (e.affectsConfiguration('kiroTurn.crewEnabled')) syncCrew();
+      if (target && e.affectsConfiguration('kiroTurn.sshSessionDirectories') &&
+          sessionUri()?.path !== active[0]?.uri?.path) init();
     }),
     {
       dispose() {
@@ -621,6 +503,7 @@ function attach(v, context, base, opts = {}) {
     },
   );
   init();
+  syncCrew();
   return { active, show, history };
 }
 exports.activate = async (context) => {
@@ -630,8 +513,8 @@ exports.activate = async (context) => {
     await importPreferences(v, context);
   } catch {
     protectTitle = true;
-    void v.window.showWarningMessage('未能读取旧设置。本次已隐藏会话标题，请检查用户设置并重载窗口。');
+    void v.window.showWarningMessage('未能读取旧设置。本次已隐藏标题并静音，请检查用户设置并重载窗口。');
   }
-  attach(v, context, path.join(os.homedir(), '.kiro', 'sessions'), { protectTitle });
+  attach(v, context, path.join(os.homedir(), '.kiro', 'sessions'), { protectTitle, protectSound: protectTitle });
 };
 exports.test = { attach, openChat, decision, icons, eventIcon, importPreferences };

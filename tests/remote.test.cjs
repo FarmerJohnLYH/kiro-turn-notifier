@@ -503,16 +503,17 @@ test('Crew handles 300 old replies, rewritten files, streaming and privacy', asy
   a.equal(crewLink('chat-1-2', 65536), undefined);
   l.dispose();
 });
-function attached(t, opts = {}) {
-  const { v, folder, root, log, put, watchers } = mock(),
+function attached(t, opts = {}, { directories, legacy, authority, project = '/home/dev/Work' } = {}) {
+  const { v, root, log, put, watchers } = mock(),
+    folder = uri(project, authority),
     ctx = { subscriptions: [], globalState: new Map() },
     cmd = {},
     calls = [],
     messages = [],
     noop = { dispose() {} };
-  const bar = { ...noop, show() {}, hide() {} };
-  let theme, changed, reset;
-  const settings = {};
+  let changed, reset;
+  if (legacy) ctx.globalState.set(sshWindow(v, [{ uri: folder }]).store, legacy);
+  const settings = { sshSessionDirectories: directories };
   const set = (key, value) => {
     settings[key] = value;
     changed({ affectsConfiguration: (k) => k === 'kiroTurn' || k === 'kiroTurn.' + key });
@@ -528,7 +529,6 @@ function attached(t, opts = {}) {
   });
   v.extensions = { getExtension: () => undefined };
   v.env.appName = 'Visual Studio Code';
-  v.StatusBarAlignment = { Right: 2 };
   v.commands = {
     registerCommand: (k, f) => {
       cmd[k] = f;
@@ -539,21 +539,81 @@ function attached(t, opts = {}) {
   v.window = {
     state: { focused: true },
     createOutputChannel: () => ({ ...noop, appendLine() {} }),
-    createStatusBarItem: () => bar,
+    createStatusBarItem: () => a.fail('unexpected status bar item'),
+    setStatusBarMessage: () => a.fail('unexpected status bar message'),
+    onDidChangeActiveColorTheme: () => a.fail('unexpected status bar theme listener'),
+    showWarningMessage: async () => undefined,
     showInformationMessage: async (msg, ...opts) => {
       messages.push([msg, ...opts]);
       return opts[0];
     },
     createTerminal: (opts) => ({ show: () => calls.push(opts) }),
-    onDidChangeActiveColorTheme: (fn) => {
-      theme = fn;
-      return noop;
-    },
   };
   const instance = attach(v, ctx, '/unused', opts);
   t.after(() => ctx.subscriptions.forEach((s) => s.dispose()));
-  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme, set, cmd, reset };
+  return { instance, v, folder, root, log, put, watchers, calls, messages, set, cmd, reset };
 }
+
+test('SSH native overrides use the exact authority before a host name, then legacy and auto', (t) => {
+  const { instance, set, root } = attached(t, {}, {
+    legacy: '/old/sessions',
+    directories: { dev: '/by-host', 'ssh-remote+dev': '/by-authority' },
+  });
+  const key = path.posix.basename(root.path);
+  const verify = (base) => {
+    a.equal(instance.active.length, 1);
+    a.equal(instance.active[0].uri.authority, 'ssh-remote+dev');
+    a.equal(instance.active[0].uri.path, base + '/' + key);
+  };
+  verify('/by-authority');
+  set('sshSessionDirectories', { dev: '/by-host' });
+  verify('/by-host');
+  set('sshSessionDirectories', { other: '/not-this-machine' });
+  verify('/old/sessions');
+  set('sshSessionDirectories', { dev: '/by-host', 'ssh-remote+dev': '' });
+  verify('/home/dev/.kiro/sessions');
+});
+
+test('SSH live settings preserve active scans and history until the effective directory changes', async (t) => {
+  const { instance, set, log, put } = attached(t);
+  const first = instance.active[0];
+  await first.busy;
+  put(log, end('original'));
+  await first.scan();
+  a.equal(instance.history.length, 1);
+  set('sshSessionDirectories', { other: '/srv/sessions' });
+  set('sshSessionDirectories', { dev: '/home/dev/.kiro/sessions/' });
+  a.equal(instance.active[0], first);
+  a.equal(instance.history.length, 1);
+  set('sshSessionDirectories', { dev: '/srv/sessions' });
+  a.ok(first.stopped);
+  a.equal(instance.active.length, 1);
+  a.notEqual(instance.active[0], first);
+  a.equal(instance.active[0].uri.path, '/srv/sessions/' + path.posix.basename(first.uri.path));
+});
+
+test('SSH settings reject invalid paths and recover outside the home directory without reloading', (t) => {
+  const { instance, set } = attached(t, {}, { project: '/srv/Work' });
+  a.equal(instance.active.length, 0);
+  for (const dev of ['relative', '/', '/a/../other', '/bad\nname', 42, {}]) {
+    set('sshSessionDirectories', { dev });
+    a.equal(instance.active.length, 0);
+  }
+  set('sshSessionDirectories', { dev: '/srv/kiro/sessions' });
+  a.equal(instance.active[0].uri.path, '/srv/kiro/sessions/' + rootKey(['/srv/Work'], false));
+});
+
+test('SSH display aliases for login-qualified or opaque authorities are not configuration keys', (t) => {
+  for (const authority of ['ssh-remote+user@dev', 'ssh-remote+0123456789abcdef0123456789abcdef']) {
+    const { v, folder, instance, root, set } = attached(t, {}, { authority });
+    const { alias } = sshWindow(v, [{ uri: folder }]);
+    a.notEqual(alias, authority.split('+')[1]);
+    set('sshSessionDirectories', { [alias]: '/another-login' });
+    a.equal(instance.active[0].uri.path, root.path);
+    set('sshSessionDirectories', { [authority]: '/this-login' });
+    a.equal(instance.active[0].uri.path, '/this-login/' + path.posix.basename(root.path));
+  }
+});
 test('VS Code UI cannot see remote Kiro via getExtension, completion goes straight to the sidebar', async (t) => {
   const { v, instance, calls, log, put, messages, cmd } = attached(t);
   const listener = instance.active[0];
@@ -663,19 +723,18 @@ test('SSH same-title notifications clicked out of order select distinct full IDs
   a.deepEqual(calls, [[SWITCH, 'sess_second123456'], [SWITCH, 'sess_first123456']]);
 });
 
-test('theme changes keep icons, single actions and native colors; unsafe IDs never reach CLI', async (t) => {
-  const { v, instance, theme, bar, messages, calls } = attached(t);
-  for (const kind of [1, 2, 3, 4]) {
-    v.window.activeColorTheme = { kind };
-    theme();
-    instance.show({ id: 'sess_;echo', kind: 'completed', at: Date.now(), project: 'A' });
-    const [text, ...actions] = messages.at(-1);
-    a.equal(text, '✅ #_;echo · A');
-    a.deepEqual(actions, ['打开会话']);
-    a.equal(bar.color, undefined);
-    a.ok(bar.accessibilityInformation.label);
-  }
-  await sleep(1);
+test('SSH keeps single-action notifications without a status bar and unsafe IDs never reach CLI', async (t) => {
+  const { v, instance, messages, calls, cmd } = attached(t);
+  a.deepEqual(Object.keys(cmd).sort(), ['kiroTurn.check', 'kiroTurn.hooks', 'kiroTurn.preview', 'kiroTurn.recent']);
+  const warnings = [];
+  v.window.showWarningMessage = async (message, ...actions) => { warnings.push(actions); };
+  v.commands.executeCommand = async (...args) => { calls.push(args); return false; };
+  instance.show({ id: 'sess_;echo', ssh: true, kind: 'completed', at: Date.now(), project: 'A' });
+  await new Promise(setImmediate);
+  a.equal(messages.length, 1);
+  a.equal(messages[0][0], '✅ #_;echo · A');
+  a.deepEqual(messages[0].slice(1), ['打开会话']);
+  a.deepEqual(warnings, [[]]);
   a.ok(calls.every((c) => !c.shellPath));
 });
 test('SSH Windows drive and macOS home paths use server conventions', () => {

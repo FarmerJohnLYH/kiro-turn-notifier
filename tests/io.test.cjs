@@ -5,7 +5,7 @@ const fs = require('node:fs'),
 const test = require('node:test'),
   a = require('node:assert/strict');
 const { Listener } = require('../extension/listener');
-const { attach, openChat } = require('../extension/extension').test;
+const { attach, openChat, importPreferences } = require('../extension/extension').test;
 const { rootKey } = require('../extension/events');
 const line = (id, extra = {}, type = 'turn_end') =>
   JSON.stringify({ id, payload: { type, stopReason: 'end_turn', ...extra } }) + '\n';
@@ -234,14 +234,14 @@ test('ignore symlinks to other sessions', async (t) => {
   await listener.scan();
   a.equal(received.length, 1);
 });
-function host(t, settings = {}, remote = false) {
+function host(t, settings = {}, remote = false, state = {}) {
   const base = tmp(t),
     ctx = {
       subscriptions: [],
       globalState: {
-        get: (k) => settings[k],
+        get: (k) => state[k],
         update: async (k, x) => {
-          settings[k] = x;
+          state[k] = x;
         },
       },
     },
@@ -253,14 +253,21 @@ function host(t, settings = {}, remote = false) {
     noop = { dispose() {} };
   const notify = (message, ...buttons) =>
     new Promise((resolve) => popup.push({ message, buttons, click: () => resolve(buttons[0]) }));
-  let changed;
+  let changed, onConfig;
+  const set = (key, value) => {
+    settings[key] = value;
+    onConfig({ affectsConfiguration: (section) =>
+      section === 'kiroTurn' || section === 'kiroTurn.' + key });
+  };
   const v = {
     env: { remoteName: remote ? 'ssh-remote' : undefined },
-    StatusBarAlignment: { Right: 2 },
     workspace: {
       workspaceFolders: [{ name: 'Audio', uri: { scheme: 'file', fsPath: '/tmp/Audio' } }],
       getConfiguration: () => ({ get: (k, d) => settings[k] ?? d }),
-      onDidChangeConfiguration: () => noop,
+      onDidChangeConfiguration: (fn) => {
+        onConfig = fn;
+        return noop;
+      },
       onDidChangeWorkspaceFolders: (f) => {
         changed = f;
         return noop;
@@ -277,18 +284,18 @@ function host(t, settings = {}, remote = false) {
     window: {
       state: { focused: true },
       showQuickPick: async (arr) => (typeof arr[0] === 'string' ? arr[0] : arr.at(-1)),
-      setStatusBarMessage() {},
+      setStatusBarMessage: () => a.fail('Unexpected transient status bar message'),
       showInformationMessage: notify,
       showWarningMessage: notify,
       createOutputChannel: () => ({ ...noop, appendLine: (x) => logs.push(x), show() {} }),
-      createStatusBarItem: () => ({ ...noop, show() {}, hide() {} }),
+      createStatusBarItem: () => a.fail('Unexpected status bar item'),
     },
   };
   const volumes = [];
   const api = attach(v, ctx, base, { play: (k, volume) => { sounds.push(k); volumes.push(volume); } });
   const dispose = () => ctx.subscriptions.forEach((x) => x.dispose());
   t.after(dispose);
-  return { api, v, calls, cmd, popup, sounds, volumes, logs, base, changed, dispose };
+  return { api, v, calls, cmd, popup, sounds, volumes, logs, base, changed, dispose, set };
 }
 const item = (i) => ({
   project: 'Audio',
@@ -321,8 +328,8 @@ test('history limited to 50 entries; dismissed popup can open via picker', async
   a.equal(calls[0][1], 'sess_12');
 });
 test('settings, sound routing, muted history and metadata-only logs', async (t) => {
-  const s = { sound: true, hideTitle: true };
-  const { api, cmd, popup, sounds, logs } = host(t, s);
+  const s = { hideTitle: true };
+  const { api, set, popup, sounds, logs } = host(t, s);
   api.show(item(1));
   a.ok(!popup[0].message.includes('标题'));
   a.ok(!popup[0].message.includes('机密'));
@@ -331,7 +338,7 @@ test('settings, sound routing, muted history and metadata-only logs', async (t) 
   a.ok(!popup[1].message.includes('机密'));
   a.equal(popup[1].message, '✅ #sess_2 · Audio');
   a.ok(!JSON.stringify(api.history).includes('标题'));
-  cmd['kiroTurn.toggle']();
+  set('completion', 'silent');
   api.show(item(3));
   a.equal(sounds.length, 2);
   a.equal(popup.length, 2);
@@ -453,21 +460,29 @@ test('config manifest and runtime command names agree', (t) => {
   const { cmd } = host(t);
   const pkg = require('../extension/package.json');
   const exposed = pkg.contributes.commands.map((c) => c.command).sort();
-  a.deepEqual(exposed, ['kiroTurn.menu', 'kiroTurn.recent', 'kiroTurn.tools']);
+  a.deepEqual(exposed, ['kiroTurn.check', 'kiroTurn.hooks', 'kiroTurn.preview', 'kiroTurn.recent']);
+  a.deepEqual(Object.keys(cmd).sort(), exposed);
   a.ok(exposed.every((k) => typeof cmd[k] === 'function'));
   a.equal(pkg.publisher + '.' + pkg.name, 'YuanhaoLiu.kiro-turn-notifier');
-  const props = pkg.contributes.configuration.properties;
+  const groups = pkg.contributes.configuration;
+  a.deepEqual(groups.map((g) => Object.keys(g.properties).length), [5, 2]);
+  const props = Object.assign({}, ...groups.map((g) => g.properties));
   a.deepEqual(Object.fromEntries(Object.entries(props).map(([k, v]) => [k, v.default])), {
     'kiroTurn.completion': 'always',
-    'kiroTurn.sound': true,
     'kiroTurn.soundStyle': 'bell',
     'kiroTurn.volume': 60,
     'kiroTurn.hideTitle': false,
     'kiroTurn.notifyWorkflowSubsessions': false,
+    'kiroTurn.sshSessionDirectories': {},
+    'kiroTurn.crewEnabled': false,
   });
   a.equal(props['kiroTurn.notifyWorkflowSubsessions'].scope, 'application');
   a.equal(props['kiroTurn.notifyWorkflowSubsessions'].type, 'boolean');
-  a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history']);
+  a.equal(props['kiroTurn.sshSessionDirectories'].type, 'object');
+  a.equal(props['kiroTurn.sshSessionDirectories'].scope, 'machine');
+  a.equal(props['kiroTurn.crewEnabled'].type, 'boolean');
+  a.equal(props['kiroTurn.crewEnabled'].scope, 'machine');
+  a.deepEqual(props['kiroTurn.completion'].enum, ['always', 'background', 'history', 'silent']);
 });
 test('busy scan coalesces changes, no overlapping duplicate reads', async (t) => {
   const { file, listener, received } = await fixture(t);
@@ -502,21 +517,34 @@ test('full path through active host with turn metadata and pending question', as
   a.equal(popup[1].message, '✅ 音频 sess_Q · Audio');
   a.ok(!popup[1].message.includes('分析完成'));
 });
-test('only three top-level menu actions, native settings only', async (t) => {
-  const { cmd, v, calls } = host(t);
-  const picks = [];
-  v.window.showQuickPick = async (items) => {
-    picks.push(items.map((x) => x.label));
-    return undefined;
-  };
-  await cmd['kiroTurn.menu']();
-  cmd['kiroTurn.toggle']();
-  await cmd['kiroTurn.menu']();
-  await cmd['kiroTurn.tools']();
-  a.deepEqual(picks[0], ['$(history) 最近会话', '$(bell-slash) 暂停提醒', '$(tools) 连接与诊断']);
-  a.equal(picks[1][1], '$(bell) 恢复提醒');
-  a.ok(!JSON.stringify(picks).includes('通知设置'));
-  a.equal(calls.length, 0);
+test('live silent mode keeps recent sessions actionable without automatic alerts or a status bar', async (t) => {
+  const { api, cmd, calls, popup, sounds, set } = host(t);
+  set('completion', 'silent');
+  const kinds = ['completed', 'ended', 'approval', 'question', 'failed'];
+  kinds.forEach((kind, i) => api.show({ ...item(i), kind }));
+  a.equal(api.history.length, kinds.length);
+  a.deepEqual(popup, []);
+  a.deepEqual(sounds, []);
+  await cmd['kiroTurn.recent']();
+  a.deepEqual(calls, [['kiroAgent.viewSession', 'sess_0', '标题0']]);
+  set('completion', 'history');
+  api.show(item(6));
+  api.show({ ...item(7), kind: 'question' });
+  a.deepEqual(popup.map((x) => x.buttons), [['去回答']]);
+  set('completion', 'always');
+  api.show(item(8));
+  a.deepEqual(sounds, ['bell', 'bell']);
+  a.equal(popup.length, 2);
+});
+test('hide title removes existing history titles immediately and never restores them', (t) => {
+  const { api, set } = host(t);
+  api.show(item(1));
+  a.equal(api.history[0].title, '标题1');
+  set('hideTitle', true);
+  api.show(item(2));
+  set('hideTitle', false);
+  api.show(item(3));
+  a.deepEqual(api.history.map((x) => x.title), ['标题3', '', '']);
 });
 test('distinct icons, no redundant event text, one explicit action per popup', async (t) => {
   const { api, popup, cmd, v } = host(t, { notifyWorkflowSubsessions: true });
@@ -552,7 +580,7 @@ test('distinct icons, no redundant event text, one explicit action per popup', a
 });
 test('local VS Code with Kiro and Kiro IDE keep one-click chat, standalone CLI still works', async (t) => {
   for (const app of ['Visual Studio Code', 'Kiro', 'CLI only']) {
-    const { v, api, popup, calls } = host(t, { sound: false });
+    const { v, api, popup, calls } = host(t, { volume: 0 });
     const cli = app === 'CLI only';
     v.env.appName = cli ? 'Visual Studio Code' : app;
     v.extensions = { getExtension: (id) =>
@@ -568,7 +596,7 @@ test('local VS Code with Kiro and Kiro IDE keep one-click chat, standalone CLI s
 });
 
 test('history-only still allows a user to open the selected session or use CLI', async (t) => {
-  const { api, popup, v, cmd } = host(t, { completion: 'history', sound: true });
+  const { api, popup, v, cmd } = host(t, { completion: 'history' });
   api.show(item(21));
   a.equal(popup.length, 0);
   let args;
@@ -581,14 +609,13 @@ test('history-only still allows a user to open the selected session or use CLI',
   await cmd['kiroTurn.recent']();
   a.deepEqual(args, ['chat', '--resume-id', 'sess_21']);
 });
-test('explicit silent mode keeps popups silent including preview until re-enabled', (t) => {
-  const prefs = { sound: false };
-  const { api, cmd, sounds, popup } = host(t, prefs);
+test('volume zero keeps popups and preview silent without a separate sound setting', (t) => {
+  const { api, cmd, sounds, popup, set } = host(t, { volume: 0 });
   api.show(item(1));
   void cmd['kiroTurn.preview']();
   a.equal(popup.length, 2);
   a.deepEqual(sounds, []);
-  prefs.sound = true;
+  set('volume', 60);
   api.show(item(2));
   a.deepEqual(sounds, ['bell']);
 });
@@ -657,8 +684,7 @@ test('session watch limit for 160 folders and recovery when cold session changes
   a.ok(l.watches.has(cold));
 });
 
-test('import only explicit previous preferences, preserve newer choices and allow reset', async () => {
-  const { importPreferences } = require('../extension/extension').test;
+function migrationHost() {
   const data = new Map(),
     state = { get: (k) => data.get(k), update: async (k, v) => data.set(k, v) };
   const make = (values) => ({
@@ -673,6 +699,10 @@ test('import only explicit previous preferences, preserve newer choices and allo
       }),
     },
   });
+  return { data, migrate: (values) => importPreferences(make(values), { globalState: state }) };
+}
+test('import only explicit previous preferences, preserve newer choices and allow reset', async () => {
+  const { data, migrate } = migrationHost();
   const values = {
     showTitle: false,
     backgroundOnly: true,
@@ -680,47 +710,77 @@ test('import only explicit previous preferences, preserve newer choices and allo
     crewHome: '../bad',
     completion: 'always',
   };
-  await importPreferences(make(values), { globalState: state });
+  await migrate(values);
   a.equal(values.hideTitle, true);
   a.equal(values.completion, 'always');
   a.deepEqual(data.get('kiroTurn.crew'), { port: 7777 });
   delete values.hideTitle;
-  await importPreferences(make(values), { globalState: state });
+  await migrate(values);
   a.equal(values.hideTitle, undefined);
   data.clear();
   const fresh = {};
-  await importPreferences(make(fresh), { globalState: state });
+  await migrate(fresh);
   a.deepEqual(fresh, {});
   data.clear();
   const quiet = { 'completed.level': 'off', hideTitle: false, showTitle: false };
-  await importPreferences(make(quiet), { globalState: state });
+  await migrate(quiet);
   a.equal(quiet.completion, 'history');
   a.equal(quiet.hideTitle, false);
 });
-test('Crew directory and port stay under diagnostics and validate before saving', async (t) => {
-  const state = {};
-  const { v, cmd } = host(t, state);
-  let key = 'port',
-    val = '70000';
-  v.window.showQuickPick = async (opts) =>
-    opts.find((x) => x.key === key || (!x.key && x.label.includes('本机 Crew')));
-  v.window.showInputBox = async () => val;
-  await cmd['kiroTurn.tools']();
-  a.equal(state['kiroTurn.crew'], undefined);
-  val = '5222';
-  await cmd['kiroTurn.tools']();
-  a.equal(state['kiroTurn.crew'].port, 5222);
-  key = 'home';
-  val = '../invalid';
-  await cmd['kiroTurn.tools']();
-  a.equal(state['kiroTurn.crew'].home, undefined);
-  val = path.resolve('crew-test');
-  await cmd['kiroTurn.tools']();
-  a.deepEqual(state['kiroTurn.crew'], { port: 5222, home: val });
-  key = 'port';
-  val = '';
-  await cmd['kiroTurn.tools']();
-  a.equal(state['kiroTurn.crew'].port, 5476);
+test('legacy sound=false maps to zero even after earlier imports, then respects later volume changes', async (t) => {
+  for (const prefs of [{ sound: false }, { sound: false, volume: 72 }]) {
+    const { data, migrate } = migrationHost();
+    data.set('kiroTurn.importedA', true);
+    await migrate(prefs);
+    a.equal(prefs.volume, 0);
+    const { api, sounds, volumes } = host(t, prefs);
+    api.show(item(1));
+    a.deepEqual(sounds, []);
+    prefs.volume = 32;
+    await migrate(prefs);
+    api.show(item(2));
+    a.deepEqual(volumes, [32]);
+    delete prefs.volume;
+    await migrate(prefs);
+    a.equal(prefs.volume, undefined);
+  }
+});
+test('upgrading with sound enabled or unset keeps the chosen volume', async () => {
+  for (const prefs of [{ volume: 40 }, { sound: true, volume: 23 }, { sound: true, volume: 0 }]) {
+    const original = prefs.volume;
+    await migrationHost().migrate(prefs);
+    a.equal(prefs.volume, original);
+  }
+});
+test('native Crew toggle reuses saved directory and port and stops listening when disabled', async (t) => {
+  const { CrewListener } = require('../extension/crew');
+  const listeners = [];
+  t.mock.method(CrewListener.prototype, 'start', function () { listeners.push(this); });
+  const saved = { port: 5222, home: tmp(t) };
+  const { v, api, popup, set } = host(t, {}, false, { 'kiroTurn.crew': saved });
+  a.equal(listeners.length, 0);
+  const opened = [];
+  v.Uri = { parse: (url) => url };
+  v.env.openExternal = async (url) => { opened.push(url); return true; };
+  set('crewEnabled', true);
+  a.equal(listeners.length, 1);
+  const [crew] = listeners;
+  a.equal(crew.root, path.join(saved.home, 'sessions'));
+  api.show(item(1));
+  const reply = { ...item(2), id: 'chat-1-234', crew: true, kind: 'ended' };
+  v.window.state.active = false;
+  crew.send(reply);
+  a.equal(popup.length, 1);
+  v.window.state.active = true;
+  crew.send(reply);
+  popup.at(-1).click();
+  await new Promise(setImmediate);
+  a.deepEqual(opened, ['http://localhost:5222/chat?sid=chat-1-234']);
+  set('crewEnabled', false);
+  a.equal(crew.stopped, true);
+  crew.send(reply);
+  a.equal(popup.length, 2);
+  a.deepEqual(api.history.map((x) => x.id), ['sess_1']);
 });
 
 test('live volume changes apply to notifications and preview without reload', async (t) => {

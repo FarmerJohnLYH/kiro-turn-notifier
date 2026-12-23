@@ -134,7 +134,6 @@ async function main() {
     env: { remoteName: 'ssh-remote', appName: 'Kiro' },
     ExtensionKind: { UI: 1, Workspace: 2 }, FileType: { File: 1, Directory: 2 },
     Uri: { joinPath: (u, ...parts) => u.with({ path: path.join(u.path, ...parts) }) },
-    StatusBarAlignment: { Right: 2 },
     workspace: {
       workspaceFolders: [folder],
       fs: {
@@ -148,7 +147,6 @@ async function main() {
     window: {
       state: { focused: true },
       createOutputChannel: () => ({ ...noop, appendLine: (value) => logs.push(value) }),
-      createStatusBarItem: () => ({ ...noop, show() {}, hide() {} }),
       showInformationMessage: async (msg) => { messages.push(msg); },
       showWarningMessage: async (msg) => { messages.push(msg); },
     },

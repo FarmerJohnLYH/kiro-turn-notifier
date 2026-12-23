@@ -9,8 +9,28 @@ const SWITCH = 'kiroAgent.sessions.switch';
 const ssh = process.env.KIRO_TEST_SSH === '1';
 const sessionId = 'sess_0123456789abcdef0123456789abcdef';
 
-// Use the installed code and the real editor command bus. Intercept only the
-// notification choice and any terminal request. The session is synthetic.
+// Only run setting writes in the disposable local profile created by run.py.
+// The SSH fixtures use the defaults and don't touch remote user settings.
+function localSettings(folder) {
+  const root = path.dirname(process.env.KIRO_TEST_RESULT);
+  assert.equal(fs.realpathSync.native(folder.fsPath), fs.realpathSync.native(path.join(root, 'project')));
+  const read = () => v.workspace.getConfiguration('kiroTurn');
+  const defaults = { completion: 'always', volume: 60 };
+  for (const [key, value] of Object.entries(defaults)) {
+    assert.equal(read().inspect(key)?.defaultValue, value);
+    assert.equal(read().inspect(key)?.globalValue, undefined, 'Expected a clean profile');
+  }
+  assert.equal(read().inspect('sound')?.defaultValue, undefined);
+  return async (key, value) => {
+    await read().update(key, value, v.ConfigurationTarget.Global);
+    const expected = value ?? defaults[key];
+    for (let i = 0; i < 50 && read().get(key) !== expected; i++) await wait(50);
+    assert.equal(read().get(key), expected, 'Setting did not apply: ' + key);
+  };
+}
+
+// Use the installed code and the real editor command bus. Intercept the
+// notification choice, sound playback and any terminal request.
 async function exercise(ext) {
   const load = (name) => require(path.join(ext.extensionPath, name));
   const { attach } = load('extension.js').test;
@@ -22,12 +42,13 @@ async function exercise(ext) {
     assert.ok(target, 'No connected SSH workspace');
     ctx.globalState.set(target.store, base.path);
   }
-  const clicks = [], calls = [], warnings = [];
+  const update = ssh ? undefined : localSettings(folder);
+  const clicks = [], calls = [], warnings = [], volumes = [];
   let terminals = 0;
   const api = {
     env: v.env, extensions: v.extensions, workspace: v.workspace, Uri: v.Uri,
     RelativePattern: v.RelativePattern, FileType: v.FileType,
-    ExtensionKind: v.ExtensionKind, StatusBarAlignment: v.StatusBarAlignment,
+    ExtensionKind: v.ExtensionKind,
     commands: {
       registerCommand: () => ({ dispose() {} }), // already registered by activate()
       getCommands: v.commands.getCommands,
@@ -40,7 +61,6 @@ async function exercise(ext) {
     },
     window: {
       state: v.window.state,
-      createStatusBarItem: v.window.createStatusBarItem,
       createOutputChannel: v.window.createOutputChannel,
       createTerminal: () => { terminals++; throw Error('Unexpected CLI'); },
       showInformationMessage: async (_, ...actions) => {
@@ -50,10 +70,20 @@ async function exercise(ext) {
       showWarningMessage: async (msg) => { warnings.push(msg); },
     },
   };
-  const instance = attach(api, ctx, base.fsPath, { play() {} });
+  const instance = attach(api, ctx, base.fsPath, { play: (_, volume) => volumes.push(volume) });
   try {
     const listener = instance.active[0];
     await listener.busy;
+    if (update) {
+      await update('completion', 'silent');
+      for (const kind of ['completed', 'question']) {
+        instance.show({ id: 'sess_silent_' + kind, kind, at: Date.now() });
+      }
+      assert.deepEqual(instance.history.map(x => x.kind), ['question', 'completed']);
+      assert.deepEqual([clicks, warnings, volumes], [[], [], []]);
+      await update('volume', 0);
+      await update('completion', undefined);
+    }
     const root = ssh ? listener.uri : v.Uri.file(listener.root);
     const dir = v.Uri.joinPath(root, sessionId);
     const write = (name, obj) => v.workspace.fs.writeFile(v.Uri.joinPath(dir, name),
@@ -66,9 +96,15 @@ async function exercise(ext) {
     for (let i = 0; i < 100 && !calls.length && !warnings.length; i++) await wait(100);
     // In local editor jobs, separately exercise the SSH route with the actual
     // installed Kiro handler. The dedicated SSH job uses remote files throughout.
-    if (!ssh) instance.show({ id: sessionId, ssh: true, kind: 'completed', at: Date.now() });
+    if (update) {
+      assert.deepEqual(clicks, [['打开会话']]);
+      assert.deepEqual(volumes, [], 'Volume 0 must silence audio without hiding the popup');
+      await update('volume', undefined);
+      instance.show({ id: sessionId, ssh: true, kind: 'completed', at: Date.now() });
+    }
     for (let i = 0; i < 100 && !calls.some(c => c.accepted) && !warnings.length; i++) await wait(100);
-    console.log('Kiro route', JSON.stringify({ ssh, clicks, calls, terminals, warnings }));
+    console.log('Kiro route', JSON.stringify({ ssh, clicks, calls, terminals, warnings, volumes }));
+    assert.deepEqual(volumes, [60]);
     assert.equal(terminals, 0);
     assert.deepEqual(clicks, Array(ssh ? 1 : 2).fill(['打开会话']));
     if (!ssh) assert.ok(calls.some(c => c.command === 'kiroAgent.viewSession' && c.id === sessionId));
@@ -91,6 +127,12 @@ async function exercise(ext) {
     return { outcome: 'noSurface (signed-out fallback)', clicks, calls, terminals };
   } finally {
     for (const sub of ctx.subscriptions) sub.dispose();
+    if (update) {
+      for (const key of ['completion', 'volume']) {
+        if (v.workspace.getConfiguration('kiroTurn').inspect(key)?.globalValue !== undefined)
+          await update(key, undefined);
+      }
+    }
   }
 }
 
@@ -120,16 +162,14 @@ async function main() {
     await wait(ssh ? 1000 : 250);
     commands = await v.commands.getCommands(true);
   }
-  for (const name of ['menu', 'recent', 'tools', 'toggle']) {
-    assert.ok(commands.includes('kiroTurn.' + name), 'Missing command ' + name);
-  }
-  await v.commands.executeCommand('kiroTurn.toggle');
-  await v.commands.executeCommand('kiroTurn.toggle');
+  const notifierCommands = [...new Set(commands.filter(c => c.startsWith('kiroTurn.')))].sort();
+  assert.deepEqual(notifierCommands, ['kiroTurn.check', 'kiroTurn.hooks', 'kiroTurn.preview', 'kiroTurn.recent']);
   assert.ok(commands.includes(SWITCH), 'Kiro switch command unavailable');
   const route = await exercise(ext);
   fs.writeFileSync(process.env.KIRO_TEST_RESULT, JSON.stringify({
     app: v.env.appName, vscode: v.version, node: process.version,
-    notifier: ext.packageJSON.version, active: ext.isActive, toggles: 2,
+    notifier: ext.packageJSON.version, active: ext.isActive, notifierCommands,
+    settingsChecks: ssh ? ['defaultVolume'] : ['silentHistory', 'zeroVolumePopup', 'restoredVolume'],
     agent: agent?.id, agentVersion: agent?.packageJSON.version,
     remoteName: v.env.remoteName, ...route,
   }));

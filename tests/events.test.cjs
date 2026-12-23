@@ -149,28 +149,29 @@ test('packaged WAV and fixed local platform commands only', () => {
 test('completion timing applies to both definitive and unknown outcomes and Crew replies', () => {
   for (const kind of ['completed', 'ended'])
     for (const crew of [false, true])
-      for (const completion of ['always', 'background', 'history'])
+      for (const completion of ['always', 'background', 'history', 'silent'])
         for (const focused of [true, false]) {
-          const cfg = { get: (k, d) => ({ completion, sound: true })[k] ?? d };
+          const cfg = { get: (k, d) => ({ completion })[k] ?? d };
           const expected = completion === 'always' || (completion === 'background' && !focused);
-          a.deepEqual(decision({ kind, crew }, cfg, focused, false), {
+          a.deepEqual(decision({ kind, crew }, cfg, focused), {
             popup: expected,
             sound: expected,
           });
         }
 });
-test('urgent events ignore completion filters but respect window pause', () => {
-  const cfg = { get: (k, d) => ({ completion: 'history', sound: true })[k] ?? d };
+test('urgent events ignore completion filters but respect silent mode', () => {
+  const cfg = { get: (k, d) => ({ completion: 'history' })[k] ?? d };
   for (const kind of ['approval', 'question', 'failed', 'completed', 'ended', 'cancelled', 'subagent']) {
     const popup = ['approval', 'question', 'failed'].includes(kind);
-    a.deepEqual(decision({ kind }, cfg, true, false), { popup, sound: popup });
-    a.deepEqual(decision({ kind }, cfg, false, true), { popup: false, sound: false });
+    a.deepEqual(decision({ kind }, cfg, true), { popup, sound: popup });
+    const silent = { get: (k, d) => k === 'completion' ? 'silent' : d };
+    a.deepEqual(decision({ kind }, silent, false), { popup: false, sound: false });
   }
 });
 test('factory defaults are popups with sound for normal and actionable events', () => {
   const cfg = { get: (k, d) => d };
   for (const kind of ['completed', 'ended', 'approval', 'question', 'failed', 'cancelled', 'subagent']) {
-    a.deepEqual(decision({ kind }, cfg, true, false), {
+    a.deepEqual(decision({ kind }, cfg, true), {
       popup: !['cancelled', 'subagent'].includes(kind),
       sound: !['cancelled', 'subagent'].includes(kind),
     });
@@ -245,7 +246,7 @@ test('volume defaults to 60, clamps to range, and scales only PCM samples', () =
   a.equal(normalizeVolume(-1), 0);
   a.equal(normalizeVolume(101), 100);
   a.equal(normalizeVolume(12.6), 13);
-  const setting = require('../extension/package.json').contributes.configuration.properties['kiroTurn.volume'];
+  const setting = require('../extension/package.json').contributes.configuration[0].properties['kiroTurn.volume'];
   a.deepEqual([setting.minimum, setting.default, setting.maximum, setting.scope], [0, 60, 100, 'application']);
   for (const volume of [0, 1, 60, 100]) {
     const out = scaleWav(src, volume);
@@ -295,14 +296,14 @@ test('Windows player receives the scaled WAV path, never the executable path', (
 });
 test('zero volume leaves notification popups enabled', () => {
   const cfg = { get: (k, d) => k === 'volume' ? 0 : d };
-  a.deepEqual(decision({ kind: 'completed' }, cfg, true, false), {popup: true, sound: false});
+  a.deepEqual(decision({ kind: 'completed' }, cfg, true), {popup: true, sound: false});
 });
 
 test('exactly four packaged original sounds, with safe style fallback', () => {
   const { normalizeStyle, scaleWav } = require('../extension/sound');
   const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
   const pkg = require('../extension/package.json');
-  const style = pkg.contributes.configuration.properties['kiroTurn.soundStyle'];
+  const style = pkg.contributes.configuration[0].properties['kiroTurn.soundStyle'];
   a.deepEqual(style.enum, ['bell', 'soft', 'digital', 'chime']);
   a.equal(style.default, 'bell');
   a.equal(style.scope, 'application');

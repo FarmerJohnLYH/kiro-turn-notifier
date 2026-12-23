@@ -3,7 +3,7 @@
   "publisher": "YuanhaoLiu",
   "displayName": "Kiro Turn Notifier",
   "description": "在 Kiro IDE 和 VS Code 提醒 Kiro 会话进度，支持本机、Remote SSH、Stop Hook 和 Crew 聊天。",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -28,100 +28,128 @@
   "contributes": {
     "commands": [
       {
-        "command": "kiroTurn.menu",
-        "title": "Kiro Turn Notifier: 通知菜单"
-      },
-      {
         "command": "kiroTurn.recent",
         "title": "Kiro Turn Notifier: 最近会话"
       },
       {
-        "command": "kiroTurn.tools",
-        "title": "Kiro Turn Notifier: 连接与诊断"
+        "command": "kiroTurn.preview",
+        "title": "Kiro Turn Notifier: 测试通知"
+      },
+      {
+        "command": "kiroTurn.check",
+        "title": "Kiro Turn Notifier: 查看监听状态"
+      },
+      {
+        "command": "kiroTurn.hooks",
+        "title": "Kiro Turn Notifier: 安装或移除 Stop Hook"
       }
     ],
-    "configuration": {
-      "title": "Kiro Turn Notifier",
-      "properties": {
-        "kiroTurn.completion": {
-          "type": "string",
-          "enum": [
-            "always",
-            "background",
-            "history"
-          ],
-          "enumItemLabels": [
-            "始终弹窗",
-            "仅后台弹窗",
-            "仅记录"
-          ],
-          "enumDescriptions": [
-            "每轮结束时弹窗。",
-            "仅在当前编辑器窗口位于后台时弹窗。",
-            "只保留最近会话记录。"
-          ],
-          "default": "always",
-          "scope": "application",
-          "order": 1,
-          "description": "完成提醒。适用于会话结束和 Crew 回复。审批、提问和失败单独提醒。"
-        },
-        "kiroTurn.sound": {
-          "type": "boolean",
-          "default": true,
-          "scope": "application",
-          "order": 2,
-          "description": "弹窗时播放本机提示音。"
-        },
-        "kiroTurn.soundStyle": {
-          "type": "string",
-          "enum": [
-            "bell",
-            "soft",
-            "digital",
-            "chime"
-          ],
-          "enumItemLabels": [
-            "清脆双音",
-            "柔和单音",
-            "电子短音",
-            "三音风铃"
-          ],
-          "enumDescriptions": [
-            "原有的清脆双音提示。",
-            "温和单音，平滑渐弱。",
-            "短促的电子双脉冲。",
-            "上行三音，带轻微余韵。"
-          ],
-          "default": "bell",
-          "scope": "application",
-          "order": 3,
-          "description": "本机提示音风格。可在连接与诊断中试听。"
-        },
-        "kiroTurn.volume": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "default": 60,
-          "scope": "application",
-          "order": 4,
-          "description": "本机提示音音量（0–100%，0 为静音）。"
-        },
-        "kiroTurn.hideTitle": {
-          "type": "boolean",
-          "default": false,
-          "scope": "application",
-          "order": 5,
-          "description": "隐藏通知和最近会话中的标题，改用会话短编号。"
-        },
-        "kiroTurn.notifyWorkflowSubsessions": {
-          "type": "boolean",
-          "default": false,
-          "scope": "application",
-          "order": 6,
-          "description": "读取并提醒工作流（Workflows）和子代理的子会话。默认只提醒主会话，忽略子任务的弹窗、提示音和最近记录。"
+    "configuration": [
+      {
+        "id": "kiroTurn",
+        "title": "Kiro Turn Notifier",
+        "order": 1,
+        "properties": {
+          "kiroTurn.completion": {
+            "type": "string",
+            "enum": [
+              "always",
+              "background",
+              "history",
+              "silent"
+            ],
+            "enumItemLabels": [
+              "始终提醒",
+              "仅后台提醒",
+              "仅审批、提问和失败",
+              "全部静默"
+            ],
+            "enumDescriptions": [
+              "每轮结束和 Crew 回复时提醒。",
+              "仅当编辑器窗口在后台时提醒会话完成和 Crew 回复。审批、提问和失败仍会提醒。",
+              "会话完成和 Crew 回复只记入最近会话。",
+              "不自动弹窗或播放提示音，仍保留最近会话。"
+            ],
+            "default": "always",
+            "scope": "application",
+            "order": 1,
+            "description": "提醒范围。设置即时生效，可在命令面板打开「Kiro Turn Notifier: 最近会话」。"
+          },
+          "kiroTurn.notifyWorkflowSubsessions": {
+            "type": "boolean",
+            "default": false,
+            "scope": "application",
+            "order": 2,
+            "description": "工作流子会话提醒。默认只提醒主会话，不读取或记录工作流和子代理的子会话。"
+          },
+          "kiroTurn.hideTitle": {
+            "type": "boolean",
+            "default": false,
+            "scope": "application",
+            "order": 3,
+            "description": "隐藏会话标题。通知和最近会话改用短编号，跳转仍使用完整会话 ID。"
+          },
+          "kiroTurn.soundStyle": {
+            "type": "string",
+            "enum": [
+              "bell",
+              "soft",
+              "digital",
+              "chime"
+            ],
+            "enumItemLabels": [
+              "清脆双音",
+              "柔和单音",
+              "电子短音",
+              "三音风铃"
+            ],
+            "enumDescriptions": [
+              "原有的清脆双音提示。",
+              "温和单音，平滑渐弱。",
+              "短促的电子双脉冲。",
+              "上行三音，带轻微余韵。"
+            ],
+            "default": "bell",
+            "scope": "application",
+            "order": 4,
+            "description": "提示音风格。在命令面板运行「Kiro Turn Notifier: 测试通知」可试听。"
+          },
+          "kiroTurn.volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 60,
+            "scope": "application",
+            "order": 5,
+            "description": "本机提示音音量（0–100%）。设为 0 仅关闭声音，不影响弹窗。"
+          }
+        }
+      },
+      {
+        "id": "kiroTurnAdvanced",
+        "title": "Kiro Turn Notifier · 高级",
+        "order": 2,
+        "properties": {
+          "kiroTurn.sshSessionDirectories": {
+            "type": "object",
+            "scope": "machine",
+            "order": 6,
+            "default": {},
+            "additionalProperties": {
+              "type": "string"
+            },
+            "markdownDescription": "SSH 会话目录。默认自动识别。需要覆盖时，键填「查看监听状态」显示的主机标识，值填远端绝对路径，例如 `/home/dev/.kiro/sessions`。值留空恢复自动识别。"
+          },
+          "kiroTurn.crewEnabled": {
+            "type": "boolean",
+            "scope": "machine",
+            "order": 7,
+            "default": false,
+            "description": "本机 Crew 提醒。使用已有的自定义目录和端口，否则自动查找本机 Crew 数据目录并使用端口 5476。"
+          }
         }
       }
-    }
+    ]
   },
   "license": "MIT",
   "files": [
