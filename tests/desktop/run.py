@@ -31,6 +31,8 @@ def download(editor, root):
     else:
         if system == "win32":
             target += "-archive"
+        elif target == "darwin-x64":
+            target = "darwin"
         url = f"https://update.code.visualstudio.com/{version}/{target}/stable"
     print("Downloading", url, flush=True)
     archive = root / ("editor." + suffix)

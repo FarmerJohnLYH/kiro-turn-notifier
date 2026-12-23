@@ -14,7 +14,7 @@ from run import HERE, REPO, VERSIONS, download, install_agent, verify
 HOST = "ktn-loopback"
 
 
-def configure(root):
+def configure(root, ide):
     user = pwd.getpwuid(os.getuid()).pw_name
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -24,6 +24,10 @@ def configure(root):
                        check=True, timeout=10)
     (root / "known").write_text(f"[127.0.0.1]:{port} " + (root / "host.pub").read_text())
     (root / "authorized").write_text('from="127.0.0.1" ' + (root / "client.pub").read_text())
+    # PermitOpen is also applied to Unix socket destinations. Kiro uses
+    # stream-local forwarding, VS Code uses a TCP port on loopback.
+    forwarding = ("AllowTcpForwarding no\nAllowStreamLocalForwarding local" if ide else
+                  "AllowTcpForwarding local\nPermitOpen 127.0.0.1:* localhost:*\nAllowStreamLocalForwarding no")
     (root / "sshd.conf").write_text(f"""ListenAddress 127.0.0.1
 Port {port}
 HostKey {root}/host
@@ -34,8 +38,7 @@ AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
-AllowTcpForwarding local
-PermitOpen 127.0.0.1:* localhost:*
+{forwarding}
 AllowAgentForwarding no
 X11Forwarding no
 SetEnv HOME={root}/remote
@@ -81,7 +84,7 @@ def launch(root, args):
     if not ide:
         install_agent(root, [exe, app / "out/cli.js", "--user-data-dir", root / "agent-data",
                              "--extensions-dir", server / "extensions"], cli_env)
-    config = configure(root)
+    config = configure(root, ide)
     resolver = "kiro-ssh" if ide else "ssh-remote"
     authority = "kiro-ssh+config-" + HOST.encode().hex() if ide else "ssh-remote+" + HOST
     settings = data / "User/settings.json"
@@ -97,7 +100,7 @@ def launch(root, args):
     env.update(KIRO_TEST_RESULT=str(result), KIRO_TEST_EXTENSION=str(installed),
                KIRO_TEST_SSH="1", KIRO_TEST_RESOLVER=resolver)
     daemon = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", root / "sshd.conf"],
-                              stderr=subprocess.DEVNULL)
+                              stderr=None)
     try:
         for _ in range(20):
             if daemon.poll() is not None:
