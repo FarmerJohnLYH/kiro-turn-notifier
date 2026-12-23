@@ -26,8 +26,9 @@ def configure(root, ide):
     (root / "authorized").write_text('from="127.0.0.1" ' + (root / "client.pub").read_text())
     # PermitOpen is also applied to Unix socket destinations. Kiro uses
     # stream-local forwarding, VS Code uses a TCP port on loopback.
-    forwarding = ("AllowTcpForwarding no\nAllowStreamLocalForwarding local" if ide else
-                  "AllowTcpForwarding local\nPermitOpen 127.0.0.1:* localhost:*\nAllowStreamLocalForwarding no")
+    # Disabling TCP forwarding also disables local Unix socket channels in sshd.
+    forwarding = ("AllowStreamLocalForwarding local" if ide else
+                  "PermitOpen 127.0.0.1:* localhost:*\nAllowStreamLocalForwarding no")
     (root / "sshd.conf").write_text(f"""ListenAddress 127.0.0.1
 Port {port}
 HostKey {root}/host
@@ -38,6 +39,7 @@ AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
+AllowTcpForwarding local
 {forwarding}
 AllowAgentForwarding no
 X11Forwarding no

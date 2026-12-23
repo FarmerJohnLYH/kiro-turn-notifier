@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'extension/**'
+      - 'YuanhaoLiu.kiro-turn-notifier-*.vsix'
       - 'tests/**'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
@@ -14,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,32 +27,25 @@ jobs:
           node-version: 24
       - run: node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs
 
-  editor:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
-        editor: [vscode, kiro]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Windows'
-        with:
-          node-version: 24
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install VSIX, run regression tests and activate in the desktop host
+      - name: Kiro IDE • install VSIX and verify notifications in the desktop host
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run -a python tests/desktop/run.py ${{ matrix.editor }}
+            xvfb-run -a python tests/desktop/run.py kiro
           else
-            python tests/desktop/run.py ${{ matrix.editor }}
+            python tests/desktop/run.py kiro
+          fi
+      - name: VS Code • install VSIX and verify notifications in the desktop host
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a python tests/desktop/run.py vscode
+          else
+            python tests/desktop/run.py vscode
           fi
 
   ssh-window:
