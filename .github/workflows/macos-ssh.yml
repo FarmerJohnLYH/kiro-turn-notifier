@@ -1,0 +1,39 @@
+name: Intel Mac to Ubuntu SSH
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/ci/ssh_client.py'
+      - '.github/workflows/macos-ssh.yml'
+      - 'YuanhaoLiu.kiro-turn-notifier-*.vsix'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: macos-15-intel
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [vscode, kiro]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and activate in the native desktop editor
+        run: python -u tests/desktop/run.py ${{ matrix.editor }}
+      - name: Boot a clean Linux guest without shared host folders
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install lima
+          limactl start --name=ktn --tty=false --vm-type=vz --mount-none --cpus=2 --memory=4 template:ubuntu-24.04
+      - name: Connect the Mac editor to Ubuntu over OpenSSH
+        run: python -u .github/ci/ssh_client.py ${{ matrix.editor }}

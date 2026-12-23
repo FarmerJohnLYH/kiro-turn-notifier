@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/ci/windows-ssh.py'
+      - '.github/ci/ssh_client.py'
       - '.github/workflows/windows-ssh.yml'
       - 'YuanhaoLiu.kiro-turn-notifier-*.vsix'
   workflow_dispatch:
