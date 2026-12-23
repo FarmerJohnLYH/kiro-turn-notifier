@@ -29,11 +29,17 @@ jobs:
           python-version: '3.12'
       - name: Install and activate in the native desktop editor
         run: python -u tests/desktop/run.py ${{ matrix.editor }}
-      - name: Boot a clean Linux guest without shared host folders
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
+      - name: Verify and extract the native Intel Lima distribution
         run: |
-          brew install lima
-          limactl start --name=ktn --tty=false --vm-type=vz --mount-none --cpus=2 --memory=4 template:ubuntu-24.04
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 -o lima.tar.gz https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-x86_64.tar.gz
+          echo '56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf  lima.tar.gz' | shasum -a 256 -c -
+          mkdir lima
+          tar -xzf lima.tar.gz -C lima
+          echo "$RUNNER_TEMP/lima/bin" >> "$GITHUB_PATH"
+      - name: Boot a clean Linux guest without shared host folders
+        run: |
+          limactl start --timeout=6m --name=ktn --tty=false --vm-type=vz --mount-none --cpus=2 --memory=4 template:ubuntu-24.04
+          ssh -F "$HOME/.lima/ktn/ssh.config" lima-ktn uname -sr
       - name: Connect the Mac editor to Ubuntu over OpenSSH
         run: python -u .github/ci/ssh_client.py ${{ matrix.editor }}
