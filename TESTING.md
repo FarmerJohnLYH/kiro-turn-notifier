@@ -1,3 +1,61 @@
+# Kiro Turn Notifier 1.1.3 · 原生设置与 SSH 跳转
+
+[源码与测试](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/f30f3b2662a22751f9a9a7aa010fca6b670fd937) · [VSIX](https://raw.githubusercontent.com/FarmerJohnLYH/kiro-turn-notifier/f30f3b2662a22751f9a9a7aa010fca6b670fd937/YuanhaoLiu.kiro-turn-notifier-1.1.3.vsix) · [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=YuanhaoLiu.kiro-turn-notifier) · [Open VSX](https://open-vsx.org/extension/YuanhaoLiu/kiro-turn-notifier)
+
+本次删除了状态栏图标、临时状态栏消息和设置菜单。在编辑器的设置页搜索 `@ext:YuanhaoLiu.kiro-turn-notifier` 可见 5 项常用和 2 项高级设置。按 F1 搜索 Kiro Turn Notifier 可使用「最近会话」「测试通知」「查看监听状态」「安装或移除 Stop Hook」。
+
+## 设置与升级
+
+| 操作 | 实测结果 |
+| --- | --- |
+| 在真实桌面编辑器中写入「全部静默」 | 完成和提问都记入最近会话，无弹窗和声音请求 |
+| 将音量设为 0 并恢复正常提醒 | 有「打开会话」按钮，无声音请求。清除音量覆盖后收到 60% 播放请求 |
+| 旧版关闭提示音后升级 | 模拟旧设置验证首次将音量迁移至 0，后续调整不会被覆盖 |
+| 切换 SSH 会话目录 | 仅重建对应主机的监听，保留旧版自定义路径。值留空可恢复自动识别 |
+| 主会话和工作流 | 默认过滤子会话，关闭开关后清除子会话记录，主会话可继续提醒 |
+| 本机 Crew | 默认关闭。用临时目录和两个模拟窗口运行真实文件轮询，启用后仅最近活动的窗口发出通知。切换窗口、隐藏标题、静音、保留旧端口、关闭后清除 Crew 记录均通过 |
+
+Linux x64 上，VS Code 1.151.1 和 Kiro IDE 1.7.76 分别在独立配置中从 1.1.2 升级至 1.1.3。两者均从安装目录运行 124 项回归，零失败、零跳过。独立 Node 测试行覆盖率为 94.22%，分支覆盖率为 87.73%。
+
+## 桌面与 SSH 验证范围
+
+使用临时密钥、隔离配置和合成会话。测试安装 VSIX、核对 16 个扩展文件并激活扩展，确认只注册上述 4 条命令。桌面测试使用真实的编辑器配置 API 读写设置。SSH 测试从本机 UI 扩展通过编辑器的远端文件系统访问会话。测试代码拦截通知并自动选取首个按钮，统计终端请求，使用真实的 Kiro 命令处理程序。
+
+| 测试环境 | VS Code 1.151.1 + Kiro 1.7.76 | Kiro IDE 1.7.76 |
+| --- | --- | --- |
+| Windows x64 本地 | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475657978) | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475657978) |
+| Windows x64 → Ubuntu 24.04（WSL2 运行 SSH 服务） | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295734006/job/158457864156) | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295734006/job/158457863516) |
+| macOS arm64 本地 | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475655035) | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475655035) |
+| macOS Intel 本地 | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733866/job/158474025482) | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733866/job/158474022137) |
+| macOS Intel → Ubuntu 24.04（Lima 虚拟机） | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733866/job/158474025482) | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733866/job/158474022137) |
+| Linux x64 本地 | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475723631) | [124 项通过，设置生效](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475723631) |
+| Linux x64 → Linux 回环 SSH | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475712320) | [打开会话，终端 0 次](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733926/job/158475658664) |
+
+Mac 上的 Kiro IDE 首次连接时，远端服务在 120 秒内未完成初始化，[首次测试失败](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51295733866/job/158457862661)。使用相同 VSIX 在新的测试机上重跑，成功连接并完成检查。Apple 芯片 Mac 只测试了本地窗口。
+
+在设置和跳转测试中，完成通知只有「打开会话」按钮，自动启动终端的次数为 0。Kiro IDE 本地测试收到 `accepted: true`，返回的会话 ID 与输入完全一致。测试用的 VS Code 本地窗口和 SSH 窗口未登录 Kiro，切换请求返回 `noSurface`。已确认聚焦侧栏、有限重试及失败提示。未验证登录后真实聊天内容的最终渲染。
+
+另用 OpenSSH 回环运行两个官方安装包中的切换处理函数，模拟已就绪的侧栏。在同一套用例中，1.1.0 显示「用 CLI 恢复」并请求 1 次终端。1.1.3 显示「打开会话」，首次切换成功时仅发送 1 次完整会话 ID，返回相同 ID 并触发侧栏聚焦。侧栏首次未就绪时重试成功，持续未就绪时按上限结束。
+
+Linux 的 `bash tests/ssh-audio.integration.sh` 通过真实 OpenSSH 请求读写远程文件，使用 PulseAudio 虚拟设备录音。90 次 SSH 请求产生 7 次通知，4 种音色均匹配。音量为 0 时，采样峰值为 0。
+
+## 双商店发布与安装
+
+2026 年 12 月 23 日同步提交 1.1.3。GitHub、VS Code Marketplace 和 Open VSX 下载的 VSIX 均为 158,602 字节，SHA-256 均为 `8b21a7d09f2f03081258968418f90f2ee3ccf2af0cab8b818fb7c2aed43d3c94`。
+
+使用 Linux x64 隔离配置分别安装两份商店包，每次核对 16 个文件，再从实际安装目录运行回归测试。
+
+| 版本下载 | VS Code 1.151.1 | Kiro IDE 1.7.76 |
+| --- | --- | --- |
+| [VS Code Marketplace](https://marketplace.visualstudio.com/_apis/public/gallery/publishers/YuanhaoLiu/vsextensions/kiro-turn-notifier/1.1.3/vspackage) | 124 通过，0 跳过 | 124 通过，0 跳过 |
+| [Open VSX](https://open-vsx.org/api/YuanhaoLiu/kiro-turn-notifier/1.1.3/file/YuanhaoLiu.kiro-turn-notifier-1.1.3.vsix) | 124 通过，0 跳过 | 124 通过，0 跳过 |
+
+两家公开商店的最新版均为 1.1.3。另用全新配置，按扩展 ID `YuanhaoLiu.kiro-turn-notifier` 从各自默认商店安装，未指定版本。索引更新期间，Kiro IDE 最初两次获取到 1.1.2。更新后，VS Code 与 Kiro IDE 均安装了 1.1.3，16 个文件全数匹配，Kiro IDE 的 Open VSX 签名检查通过。
+
+复测可在仓库根目录执行 `node --test tests/*.test.cjs`。桌面与真实 SSH 测试见 [桌面验证](tests/desktop)、[SSH 客户端](.github/ci) 和 [CI 配置](.github/workflows)。
+
+---
+
 # Kiro Turn Notifier 1.1.2 · SSH 会话跳转
 
 [下载 VSIX](https://raw.githubusercontent.com/FarmerJohnLYH/kiro-turn-notifier/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3/YuanhaoLiu.kiro-turn-notifier-1.1.2.vsix) · [远端跳转修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/94a710a6c1cc0f721c630040c385becc7bdca89a) · [侧栏就绪与点击顺序修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3)
