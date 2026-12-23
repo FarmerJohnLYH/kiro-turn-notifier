@@ -47,18 +47,16 @@ Subsystem sftp internal-sftp
     User {user}
     Port {port}
     IdentityFile {root}/client
-    IdentityAgent none
     IdentitiesOnly yes
     UserKnownHostsFile {root}/known
     StrictHostKeyChecking yes
-    BatchMode yes
-    ConnectTimeout 5
 """)
     return config
 
 
 def launch(root, args):
-    exe = args.binary.resolve() if args.binary else download("vscode", root)
+    ide = args.editor == "kiro"
+    exe = args.binary.resolve() if args.binary else download(args.editor, root)
     app = exe.parent / "resources/app"
     product = json.loads((app / "product.json").read_text())
     data, ext, remote = root / "data", root / "extensions", root / "remote"
@@ -72,47 +70,55 @@ def launch(root, args):
     options = ["--user-data-dir", data, "--extensions-dir", ext]
     cli = [exe, app / "out/cli.js", *options]
     version = subprocess.check_output([*cli, "--version"], env=cli_env, timeout=30, text=True)
-    if version.splitlines()[0] != VERSIONS["vscode"]:
-        raise RuntimeError("Unexpected VS Code version")
-    subprocess.run([*cli, "--install-extension", args.vsix.resolve(), "--install-extension",
-                    "ms-vscode-remote.remote-ssh"], env=cli_env, check=True, timeout=180)
+    if version.splitlines()[0] != VERSIONS[args.editor]:
+        raise RuntimeError("Unexpected desktop version")
+    extra = [] if ide else ["--install-extension", "ms-vscode-remote.remote-ssh"]
+    subprocess.run([*cli, "--install-extension", args.vsix.resolve(), *extra],
+                   env=cli_env, check=True, timeout=180)
     installed = verify(args.vsix, ext)
     # Remote SSH appends the product's server folder to serverInstallPath.
     server = remote / product["serverDataFolderName"]
-    install_agent(root, [exe, app / "out/cli.js", "--user-data-dir", root / "agent-data",
-                         "--extensions-dir", server / "extensions"], cli_env)
+    if not ide:
+        install_agent(root, [exe, app / "out/cli.js", "--user-data-dir", root / "agent-data",
+                             "--extensions-dir", server / "extensions"], cli_env)
     config = configure(root)
+    resolver = "kiro-ssh" if ide else "ssh-remote"
+    authority = "kiro-ssh+config-" + HOST.encode().hex() if ide else "ssh-remote+" + HOST
     settings = data / "User/settings.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps({
+        "kiroRemote.sshConfigFile": str(config),
         "remote.SSH.configFile": str(config), "remote.SSH.remotePlatform": {HOST: "linux"},
         "remote.SSH.serverInstallPath": {HOST: str(remote)}, "remote.SSH.useExecServer": False,
         "remote.SSH.localServerDownload": "always", "extensions.autoUpdate": False,
         "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": False,
     }))
     result = root / "result.json"
-    env.update(KIRO_TEST_RESULT=str(result), KIRO_TEST_EXTENSION=str(installed), KIRO_TEST_SSH="1")
+    env.update(KIRO_TEST_RESULT=str(result), KIRO_TEST_EXTENSION=str(installed),
+               KIRO_TEST_SSH="1", KIRO_TEST_RESOLVER=resolver)
     daemon = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", root / "sshd.conf"],
                               stderr=subprocess.DEVNULL)
     try:
         for _ in range(20):
             if daemon.poll() is not None:
                 raise RuntimeError("Loopback sshd failed to start. Check /run/sshd and openssh-server.")
-            if not subprocess.run(["ssh", "-F", config, HOST, "true"], timeout=8,
+            if not subprocess.run(["ssh", "-o", "BatchMode=yes", "-F", config, HOST, "true"], timeout=8,
                                   stderr=subprocess.DEVNULL).returncode:
                 break
             time.sleep(.25)
         else:
             raise RuntimeError("Failed loopback SSH public key or host key check")
-        print("Loopback SSH ready. Starting VS Code", VERSIONS["vscode"], flush=True)
+        print("Loopback SSH ready. Starting", args.editor, VERSIONS[args.editor], flush=True)
         subprocess.run([exe, *options, "--disable-gpu", "--no-sandbox", "--disable-telemetry",
                         "--skip-welcome", "--skip-release-notes", "--disable-updates",
                         "--disable-workspace-trust", f"--extensionDevelopmentPath={HERE}",
                         f"--extensionTestsPath={HERE / 'run.js'}", "--folder-uri",
-                        f"vscode-remote://ssh-remote+{HOST}{project}"], env=env,
+                        f"vscode-remote://{authority}{project}"], env=env,
                        timeout=240, check=True)
         print("SSH extension host:", result.read_text(), flush=True)
     except Exception:
+        if result.exists():
+            print("Failed host receipt:", result.read_text()[:800], flush=True)
         print("SSH diagnostics:", {"sshd_exit": daemon.poll(), "result": result.exists(),
               "server_bin": (server / "bin").exists(), "server_logs": (server / "data/logs").exists(),
               "local_host_logs": any(data.glob("logs/*/window*/exthost"))}, flush=True)
@@ -125,6 +131,7 @@ def launch(root, args):
 if __name__ == "__main__":
     release = json.loads((REPO / "extension/package.json").read_text())
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("editor", choices=VERSIONS)
     parser.add_argument("--vsix", type=Path, default=REPO / (
         f"{release['publisher']}.{release['name']}-{release['version']}.vsix"))
     parser.add_argument("--binary", type=Path)

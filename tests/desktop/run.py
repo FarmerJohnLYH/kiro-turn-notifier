@@ -150,6 +150,7 @@ def smoke(args, root):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("editor", choices=VERSIONS)
     parser.add_argument("--binary", type=Path, help="Existing GUI executable")

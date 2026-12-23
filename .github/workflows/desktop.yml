@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
         editor: [vscode, kiro]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -55,6 +55,10 @@ jobs:
           fi
 
   ssh-window:
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [vscode, kiro]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -71,4 +75,4 @@ jobs:
             sudo apt-get install -y openssh-server
           fi
           sudo mkdir -p /run/sshd
-          xvfb-run -a python tests/desktop/ssh-window.py
+          xvfb-run -a python tests/desktop/ssh-window.py ${{ matrix.editor }}

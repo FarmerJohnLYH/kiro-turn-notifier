@@ -72,9 +72,22 @@ async function exercise(ext) {
     assert.equal(terminals, 0);
     assert.deepEqual(clicks, Array(ssh ? 1 : 2).fill(['打开会话']));
     if (!ssh) assert.ok(calls.some(c => c.command === 'kiroAgent.viewSession' && c.id === sessionId));
-    assert.ok(calls.some(c => c.command === SWITCH && c.accepted && c.sessionId === sessionId),
-      'Kiro did not accept the requested session ID');
-    return { clicks, calls, terminals };
+    const switches = calls.filter(c => c.command === SWITCH);
+    assert.ok(switches.length > 0 && switches.every(c => c.id === sessionId));
+    const last = switches.at(-1);
+    if (last.accepted === true) {
+      assert.equal(last.sessionId, sessionId);
+      assert.equal(warnings.length, 0);
+      return { outcome: 'accepted', clicks, calls, terminals };
+    }
+    // The stock VS Code extension hides its chat view in signed-out profiles.
+    // Test this negative case explicitly, never report it as a successful jump.
+    assert.ok(!/kiro/i.test(v.env.appName), 'Kiro IDE must accept the session ID');
+    assert.deepEqual(switches.map(c => c.reason), ['noSurface', 'noSurface']);
+    assert.deepEqual(calls.slice(-3).map(c => c.command), [SWITCH, 'kiroAgent.chatView.focus', SWITCH]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /无法打开 SSH 会话/);
+    return { outcome: 'noSurface (signed-out fallback)', clicks, calls, terminals };
   } finally {
     for (const sub of ctx.subscriptions) sub.dispose();
   }
@@ -91,7 +104,7 @@ async function main() {
   const agent = v.extensions.getExtension('kiro.kiro-for-vscode') ||
     v.extensions.getExtension('kiro.kiroAgent');
   if (ssh) {
-    assert.equal(v.env.remoteName, 'ssh-remote');
+    assert.equal(v.env.remoteName, process.env.KIRO_TEST_RESOLVER);
     assert.equal(v.workspace.workspaceFolders[0].uri.scheme, 'vscode-remote');
     assert.equal(ext.extensionKind, v.ExtensionKind.UI);
   } else {
