@@ -118,14 +118,16 @@ def smoke(args, root):
     installed = verify(args.vsix, ext)
     if args.editor == "vscode" and not args.cli_only:
         install_agent(root, [exe, cli, *options], cli_env)
-    # Exercise the installed code on this editor's actual embedded Node runtime.
+    # Windows GUI executables can hang when the Node test runner spawns
+    # child processes. Use the native Node runner there before testing the GUI.
     shutil.copytree(installed, root / "extension")
     tests = root / "tests"
     tests.mkdir()
     suite = sorted((HERE.parent).glob("*.test.cjs"))
     for test in suite:
         shutil.copy(test, tests)
-    subprocess.run([exe, "--test", *[tests / test.name for test in suite]], env=cli_env,
+    runtime = "node" if sys.platform == "win32" else exe
+    subprocess.run([runtime, "--test", *[tests / test.name for test in suite]], env=cli_env,
                    cwd=root, timeout=120, check=True)
     if args.cli_only:
         return
@@ -137,9 +139,14 @@ def smoke(args, root):
              f"--extensionDevelopmentPath={HERE}", f"--extensionTestsPath={HERE / 'run.js'}"]
     if sys.platform == "linux":
         flags.append("--no-sandbox")
-    subprocess.run([exe, *options, *flags, workspace], env=env, check=True, timeout=120)
+    try:
+        subprocess.run([exe, *options, *flags, workspace], env=env, check=True, timeout=120)
+    finally:
+        if result.exists():
+            print("Host receipt:", result.read_text(encoding="utf-8"), flush=True)
     # A successful launcher exit alone does not mean that the extension host ran.
-    print("Extension host:", result.read_text(encoding="utf-8"), flush=True)
+    if not json.loads(result.read_text(encoding="utf-8")).get("active"):
+        raise RuntimeError("Notifier activation failed")
 
 
 if __name__ == "__main__":
