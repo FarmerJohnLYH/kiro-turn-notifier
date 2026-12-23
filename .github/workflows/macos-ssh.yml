@@ -12,7 +12,7 @@ permissions:
 jobs:
   desktop:
     runs-on: macos-15-intel
-    timeout-minutes: 22
+    timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +39,8 @@ jobs:
           echo "$RUNNER_TEMP/lima/bin" >> "$GITHUB_PATH"
       - name: Boot a clean Linux guest without shared host folders
         run: |
-          limactl start --timeout=6m --name=ktn --tty=false --vm-type=vz --mount-none --cpus=2 --memory=4 template:ubuntu-24.04
+          # The editor needs only OpenSSH. Skip containerd and guest port forwarding.
+          limactl start --plain --timeout=10m --name=ktn --tty=false --vm-type=vz --cpus=2 --memory=4 template:ubuntu-24.04
           ssh -F "$HOME/.lima/ktn/ssh.config" lima-ktn uname -sr
       - name: Connect the Mac editor to Ubuntu over OpenSSH
         run: python -u .github/ci/ssh_client.py ${{ matrix.editor }}
