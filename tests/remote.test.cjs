@@ -299,8 +299,25 @@ test('SSH does not hide refusals or a different returned ID behind a void viewSe
     } } };
     a.equal(await openChat(v, { ssh: true, id: 'sess_X' }), false);
     a.ok(!calls.includes(VIEW));
-    a.ok(calls.length <= 3);
+    if (result?.reason === 'noSurface')
+      a.deepEqual(calls, [SWITCH, FOCUS, ...Array(5).fill(SWITCH)]);
+    else a.deepEqual(calls, [SWITCH]);
   }
+});
+
+test('SSH allows asynchronous webview initialization, stops on the first acceptance', async () => {
+  let ready = false;
+  const calls = [];
+  const v = { commands: { executeCommand: async (...args) => {
+    calls.push(args);
+    if (args[0] === FOCUS) {
+      setImmediate(() => { ready = true; });
+      return;
+    }
+    return ready ? { accepted: true, sessionId: args[1] } : { accepted: false, reason: 'noSurface' };
+  } } };
+  a.ok(await openChat(v, { ssh: true, id: 'sess_X' }));
+  a.deepEqual(calls, [[SWITCH, 'sess_X'], [FOCUS], [SWITCH, 'sess_X'], [SWITCH, 'sess_X']]);
 });
 
 test('SSH legacy Kiro has only viewSession and accepts the original ID and title', async () => {
@@ -564,6 +581,21 @@ test('VS Code UI cannot see remote Kiro via getExtension, completion goes straig
   await new Promise(setImmediate);
   a.deepEqual(calls, Array(4).fill([SWITCH, 'sess_A']));
   a.deepEqual(messages.map((m) => m.slice(1)), Array(3).fill(['打开会话']));
+});
+
+test('a new SSH click cancels the older pending sidebar retry', async (t) => {
+  const { instance, calls, v } = attached(t);
+  v.commands.executeCommand = async (...args) => {
+    calls.push(args);
+    if (args[1] === 'sess_A' && calls.length <= 3) return { accepted: false, reason: 'noSurface' };
+    return { accepted: true, sessionId: args[1] };
+  };
+  const show = (id) => instance.show({ ssh: true, kind: 'completed', id, at: Date.now() });
+  show('sess_A');
+  await new Promise(setImmediate);
+  show('sess_B');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  a.deepEqual(calls, [[SWITCH, 'sess_A'], [FOCUS], [SWITCH, 'sess_A'], [SWITCH, 'sess_B']]);
 });
 
 test('SSH rejects stale clicks and late fallback choices after a workspace change', async (t) => {

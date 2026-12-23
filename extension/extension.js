@@ -53,8 +53,14 @@ async function openRemoteChat(v, item, log, current) {
     if (state === 'noSurface' || (commands.includes(FOCUS) && !commands.includes(VIEW))) {
       try {
         await v.commands.executeCommand(FOCUS);
-        if (!current()) return false;
-        state = await select();
+        // Focusing the view doesn't mean its session manager has been created.
+        // Retry only a confirmed noSurface, never a successful or ambiguous dispatch.
+        for (const delay of [0, 200, 600, 1200, 1800]) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          if (!current()) return false;
+          state = await select();
+          if (state !== 'noSurface') break;
+        }
       } catch {
         // Keep an explicit refusal distinct from an unavailable legacy command.
       }
@@ -147,6 +153,7 @@ function attach(v, context, base, opts = {}) {
   const crewOptions = () => context.globalState?.get('kiroTurn.crew') || {};
   let muted = false,
     gen = 0,
+    navigation = 0,
     disposed = false;
   // remoteName describes the window, not where this extension is running.
   const remoteHost =
@@ -177,6 +184,7 @@ function attach(v, context, base, opts = {}) {
   }
   async function navigate(item, action = primary(item)) {
     if (disposed) return;
+    const request = ++navigation;
     if (item.crew) {
       if (!crew) return;
       const url = crewLink(item.id, crewOptions().port ?? 5476);
@@ -202,12 +210,12 @@ function attach(v, context, base, opts = {}) {
       return;
     }
     const ticket = gen;
-    const current = () => !disposed && gen === ticket;
+    const current = () => !disposed && gen === ticket && request === navigation;
     const opened = await openChat(v, item, log, current);
     if (opened || !item.ssh || !current()) return;
     const fallback = await v.window.showWarningMessage(
       '无法打开 SSH 会话 #' + item.id.slice(-6) +
-        '。请确认远端已启用 Kiro，打开 Kiro 侧栏后从最近会话重试。',
+        '。请确认远端已启用 Kiro 并已登录，打开 Kiro 侧栏后从最近会话重试。',
       ...(cliId(item) ? ['用 CLI 恢复'] : []),
     );
     if (fallback === '用 CLI 恢复' && cliId(item) && current()) return navigate(item, fallback);

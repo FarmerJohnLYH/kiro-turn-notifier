@@ -80,11 +80,12 @@ async function exercise(ext) {
       assert.equal(warnings.length, 0);
       return { outcome: 'accepted', clicks, calls, terminals };
     }
-    // The stock VS Code extension hides its chat view in signed-out profiles.
-    // Test this negative case explicitly, never report it as a successful jump.
-    assert.ok(!/kiro/i.test(v.env.appName), 'Kiro IDE must accept the session ID');
-    assert.deepEqual(switches.map(c => c.reason), ['noSurface', 'noSurface']);
-    assert.deepEqual(calls.slice(-3).map(c => c.command), [SWITCH, 'kiroAgent.chatView.focus', SWITCH]);
+    // A fresh SSH profile or stock VS Code can have no signed-in chat view.
+    // Require a precise refusal, never count it as successful navigation.
+    assert.ok(ssh || !/kiro/i.test(v.env.appName), 'Local Kiro IDE must accept the session ID');
+    assert.deepEqual(switches.map(c => c.reason), Array(6).fill('noSurface'));
+    assert.deepEqual(calls.slice(ssh ? 0 : 1).map(c => c.command),
+      [SWITCH, 'kiroAgent.chatView.focus', ...Array(5).fill(SWITCH)]);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /无法打开 SSH 会话/);
     return { outcome: 'noSurface (signed-out fallback)', clicks, calls, terminals };

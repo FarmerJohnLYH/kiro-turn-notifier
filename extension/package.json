@@ -3,7 +3,7 @@
   "publisher": "YuanhaoLiu",
   "displayName": "Kiro Turn Notifier",
   "description": "在 Kiro IDE 和 VS Code 提醒 Kiro 会话进度，支持本机、Remote SSH、Stop Hook 和 Crew 聊天。",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "engines": {
     "vscode": "^1.85.0"
   },
