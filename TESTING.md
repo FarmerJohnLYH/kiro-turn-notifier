@@ -1,3 +1,69 @@
+# Kiro Turn Notifier 1.1.2 · SSH 会话跳转
+
+[下载 VSIX](https://raw.githubusercontent.com/FarmerJohnLYH/kiro-turn-notifier/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3/YuanhaoLiu.kiro-turn-notifier-1.1.2.vsix) · [远端跳转修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/94a710a6c1cc0f721c630040c385becc7bdca89a) · [侧栏就绪与点击顺序修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3)
+
+安装包 SHA-256 为 `9d28a50818113208715e24ea11d53ff8fe1ecb0c2a28ec5c89d78579c05452b6`。已从 GitHub 重新下载并与测试包逐字节比对。本次未发布到扩展商店。
+
+## 现象和修复
+
+在 VS Code Remote SSH 中，通知扩展驻留本机 UI，Kiro for VS Code 在远端工作区运行。本机的 `getExtension()` 可能看不到远端 Kiro。1.1.0 取得了正确的会话标题和 ID，却把这种情况当成仅安装了 CLI。
+
+1.1.2 的 SSH 完成通知只有「打开会话」一个按钮。点选「最近会话」中的记录也会直接尝试打开相应聊天。扩展通过当前窗口的 `kiroAgent.sessions.switch(id)` 发送完整会话 ID，并核对返回的 ID。Kiro 的 `remote` 来源代表云端会话，不能用来标识 SSH 主机。仅传 ID 还可以避免跨宿主传入的空窗口参数被序列化成 `null`。
+
+收到 `noSurface` 时只聚焦侧栏一次，立即重试，并在界面仍未就绪时分次等待，额外等待总计最多 3.8 秒。收到成功响应就停止。新点击或切换工作区会取消旧重试。缺少切换命令的旧版 Kiro 仍可通过 `kiroAgent.viewSession` 打开。SSH 跳转失败时需用户明确选择「用 CLI 恢复」才会启动终端。
+
+## 同一套测试对照
+
+Linux x64 上分别用 VS Code 1.151.1 和 Kiro IDE 1.7.76 从 1.1.0 升级到 1.1.2，再由各自内置的 Node 运行测试。两款编辑器的结果一致。
+
+| 项目 | 1.1.0 | 1.1.2 |
+| --- | --- | --- |
+| 117 项回归测试 | 106 通过，11 项 SSH 跳转用例失败 | 117 通过，零跳过 |
+| 本机查询不到远端 Kiro 时的完成按钮 | 用 CLI 恢复 | 打开会话 |
+| 点击一次，聊天已就绪 | 启动终端 1 次，切换 0 次 | 启动终端 0 次，切换 1 次 |
+
+上表点击对照使用模拟的编辑器回调。另在真实 OpenSSH 回环中，用独立进程执行从两个官方安装包中提取的切换命令处理函数，模拟已就绪的聊天界面。两边均收到 `accepted: true`，返回的 ID 与输入完全相同，且触发了侧栏聚焦。此项未验证聊天内容渲染。
+
+## 桌面和 SSH 兼容性
+
+测试使用隔离的编辑器配置、合成会话和临时密钥，没有向测试机提供个人账号或真实聊天记录。目标版本为 VS Code 1.151.1、Kiro for VS Code 1.7.76、Kiro IDE 1.7.76。点击表格中的链接可查看对应测试日志。
+
+桌面测试安装 VSIX 并核对 16 个文件，载入真实扩展和命令，写入合成会话文件。测试程序记录通知按钮并自动选择第一个按钮，同时拦截并统计终端请求。本地窗口还会向已安装的处理器发送一条标记为 SSH 的测试事件。真实 SSH 测试单独启动远端窗口，通过编辑器的远端文件系统读取会话。
+
+| 客户端及环境 | VS Code | Kiro IDE |
+| --- | --- | --- |
+| Windows x64 本地 | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285274457) | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285274457) |
+| Windows x64 → Ubuntu 24.04 SSH | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472455/job/158285274709) | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472455/job/158285275045) |
+| macOS arm64 本地 | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51236386210/job/158261892204) | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51236386210/job/158261892204) |
+| macOS Intel 本地 | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472631/job/158285274744) | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472631/job/158285274350) |
+| macOS Intel → Ubuntu 24.04 SSH | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472631/job/158285274744) | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472631/job/158285274350) |
+| Linux x64 本地 | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285274547) | [117 项通过，已激活](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285274547) |
+| Linux x64 → Linux 回环 SSH | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285273999) | [已发送 ID，返回 noSurface](https://github.com/FarmerJohnLYH/kiro-turn-notifier/actions/runs/51243472450/job/158285274532) |
+
+**如何理解结果**
+
+- 本地完成事件交给 `kiroAgent.viewSession`。桌面测试中单独注入的 SSH 事件在本地 Kiro IDE 得到了 `accepted: true` 和相同 ID，在未登录的 VS Code 得到 `noSurface`。
+- 在上述连通的 SSH 窗口中，完成通知均为「打开会话」，调用的切换命令只携带原会话 ID，终端请求始终为 0。未登录配置返回 `noSurface` 时，测试要求每次都使用相同 ID、只聚焦一次并最终明确提示失败。通过这项检查只证明通知、命令传递和失败处理符合预期，无法据此判断登录后聊天记录是否显示。
+- Windows 的 Ubuntu 测试机运行在临时 WSL2 实例中，编辑器通过 OpenSSH 接入。此处测试的是 Remote SSH。另用模拟 URI 检查了 WSL 直连、Dev Containers、附加容器、Tunnel 和 Codespaces，1.1.2 会停止会话监听，防止读取无关的本地记录。这些模式尚不支持会话跳转。
+
+macOS 的真实远端测试在 Intel Mac 上进行，Linux 来宾运行于独立虚拟机。Apple Silicon Mac 验证了本地安装和真实扩展命令，未在该架构建立跨机 SSH 窗口。
+
+首轮 Mac 远端环境准备超时，后续使用校验过的 Intel 版 Lima，并精简了 Ubuntu 启动时加载的组件。测试也遇到过远端扩展进程启动时无响应。现有流程会在发送测试事件之前等待 Kiro 注册命令，SSH 最长 180 秒，仍要求收到真实命令返回值。这个等待只用于测试机的启动阶段。
+
+## 其他验证
+
+- Linux 源码的 Node 测试行覆盖率 91.24%，分支覆盖率 86.62%。测试包括隐藏标题、同名且 ID 末六位相同、反序点击、快速连点、工作区变化、断线恢复、工作流子会话过滤和 Stop Hook 去重。
+- Windows x64、macOS arm64 与 x64、Linux x64 的官方 Kiro for VS Code 1.7.76 安装包均核对过目标平台。四者的 `dist/extension.js` SHA-256 一致，为 `091f7f8e65897bbb4a76db22a2e6b78d52a53452ac9ae52583299bb7a63a226c`。macOS arm64 与 Linux x64 的 Kiro IDE 1.7.76 内置 Agent 1.1.1565 的相应脚本也逐字节一致。
+- Linux 另跑 `bash tests/ssh-audio.integration.sh`，本次 94 次真实 SSH 请求产生 7 次预期通知。4 种音色均匹配，音量为零时录得静音。此项通过适配器访问远端文件。
+
+## 复测方式
+
+在仓库根目录执行 `node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs`。桌面激活和远端连接脚本在 [tests/desktop](tests/desktop) 及 [.github/ci](.github/ci)，环境准备见 [GitHub Actions](.github/workflows)。
+
+登录态最终验收需要在已登录的 SSH 窗口开启两段不同对话，等待第一段完成后切到第二段，再点第一段的「打开会话」。应回到第一段并显示其原有消息，终端数量保持不变。现有自动化未使用登录凭证，无法确认这一步的实际画面。
+
+---
+
 # Kiro Turn Notifier 1.0.1 · 商店版
 
 [使用说明](README.md) · [下载商店版 VSIX](https://github.com/FarmerJohnLYH/kiro-turn-notifier/raw/refs/heads/main/YuanhaoLiu.kiro-turn-notifier-1.0.1.vsix)
