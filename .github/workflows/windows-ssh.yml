@@ -1,0 +1,28 @@
+name: Windows to Ubuntu SSH
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/ci/windows-ssh.py'
+      - '.github/workflows/windows-ssh.yml'
+      - 'YuanhaoLiu.kiro-turn-notifier-*.vsix'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ssh:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [vscode, kiro]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test a native Windows editor over OpenSSH to a disposable Ubuntu guest
+        run: python -u .github/ci/windows-ssh.py ${{ matrix.editor }}
