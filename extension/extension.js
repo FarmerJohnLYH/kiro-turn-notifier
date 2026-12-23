@@ -20,12 +20,68 @@ const icons = {
 };
 const eventIcon = (x) => icons[x.crew ? 'crew' : x.generic ? 'waiting' : x.kind] || '🔔';
 const VIEW = 'kiroAgent.viewSession',
-  SWITCH = 'kiroAgent.sessions.switch';
-async function openChat(v, item, log = () => {}) {
+  SWITCH = 'kiroAgent.sessions.switch',
+  FOCUS = 'kiroAgent.chatView.focus';
+
+// A UI extension cannot discover a workspace extension with getExtension().
+// Commands, however, are routed to the owning extension host in this window.
+async function openRemoteChat(v, item, log, current) {
+  const select = async () => {
+    const result = await v.commands.executeCommand(SWITCH, item.id);
+    if (result === false || result?.accepted === false) {
+      return result?.reason === 'noSurface' ? 'noSurface' : 'declined';
+    }
+    if (result?.sessionId !== undefined && result.sessionId !== item.id) return 'mismatch';
+    // Older builds return void. Don't issue a second switch on success.
+    return 'sent';
+  };
+  // Kiro's "remote" source means cloud, not SSH. Passing undefined for
+  // ownerWindowId inside a command argument array can become null over RPC.
+  let state = await select().catch(() => 'unavailable');
+  if (!current()) return false;
+  if (state === 'noSurface' || state === 'unavailable') {
+    // The webview can still be starting, especially on SSH reconnect.
+    let commands = [];
+    if (state === 'unavailable' && v.commands.getCommands) {
+      try {
+        commands = await v.commands.getCommands(true);
+      } catch {
+        // Command discovery can fail while the remote host is reconnecting.
+      }
+    }
+    if (!current()) return false;
+    if (state === 'noSurface' || (commands.includes(FOCUS) && !commands.includes(VIEW))) {
+      try {
+        await v.commands.executeCommand(FOCUS);
+        if (!current()) return false;
+        state = await select();
+      } catch {
+        // Keep an explicit refusal distinct from an unavailable legacy command.
+      }
+    }
+  }
+  log(SWITCH + ' · ' + state);
+  // viewSession returns void even when no UI exists. Never mask a refusal.
+  if (state !== 'unavailable') return state === 'sent';
+  if (!current()) return false;
+  try {
+    const result = await v.commands.executeCommand(VIEW, item.id, ...(item.title ? [item.title] : []));
+    if (result === false || result?.accepted === false) return false;
+    log('已调用 ' + VIEW);
+    return true;
+  } catch {
+    log(VIEW + ' 不可用');
+    return false;
+  }
+}
+
+async function openChat(v, item, log = () => {}, current = () => true) {
+  if (item.ssh) return openRemoteChat(v, item, log, current);
   for (const [command, args] of [
     [VIEW, item.title ? [item.id, item.title] : [item.id]],
-    [SWITCH, item.ssh ? [item.id] : [item.id, undefined, 'local']],
+    [SWITCH, [item.id, undefined, 'local']],
   ]) {
+    if (!current()) return false;
     try {
       const result = await v.commands.executeCommand(command, ...args);
       if (result === false || result?.accepted === false) throw Error('declined');
@@ -111,7 +167,8 @@ function attach(v, context, base, opts = {}) {
     v.extensions.getExtension('kiro.kiroAgent');
   function primary(x) {
     if (x.crew) return '打开 Crew';
-    if (!hasEditor() && cliId(x)) return '用 CLI 恢复';
+    // The window can receive an event before remote command registration finishes.
+    if (!x.ssh && !hasEditor() && cliId(x)) return '用 CLI 恢复';
     if (x.generic || x.kind === 'failed') return '查看会话';
     if (x.kind === 'approval') return '查看请求';
     if (x.kind === 'question') return '去回答';
@@ -144,7 +201,16 @@ function attach(v, context, base, opts = {}) {
       }
       return;
     }
-    return openChat(v, item, log);
+    const ticket = gen;
+    const current = () => !disposed && gen === ticket;
+    const opened = await openChat(v, item, log, current);
+    if (opened || !item.ssh || !current()) return;
+    const fallback = await v.window.showWarningMessage(
+      '无法打开 SSH 会话 #' + item.id.slice(-6) +
+        '。请确认远端已启用 Kiro，打开 Kiro 侧栏后从最近会话重试。',
+      ...(cliId(item) ? ['用 CLI 恢复'] : []),
+    );
+    if (fallback === '用 CLI 恢复' && cliId(item) && current()) return navigate(item, fallback);
   }
   function toggleCrew() {
     if (crew) {
@@ -426,8 +492,8 @@ function attach(v, context, base, opts = {}) {
     if (!pick || ticket !== gen || disposed) return;
     const x = pick.item;
     let action = primary(x);
-    // The popup always has a single action. History keeps an alternate CLI route.
-    if (cliId(x) && hasEditor())
+    // In SSH history, selecting the row goes straight to its Kiro session.
+    if (!x.ssh && cliId(x) && hasEditor())
       action = await v.window.showQuickPick([action, '用 CLI 恢复'], { placeHolder: '选择打开方式' });
     if (action && ticket === gen && !disposed) await navigate(x, action);
   }

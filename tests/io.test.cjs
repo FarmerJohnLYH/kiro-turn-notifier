@@ -550,6 +550,23 @@ test('distinct icons, no redundant event text, one explicit action per popup', a
       /已完成|待批准|等你回答|本轮结束|已取消|子任务结束|有新回复|等待操作|异常或中止/,
     );
 });
+test('local VS Code with Kiro and Kiro IDE keep one-click chat, standalone CLI still works', async (t) => {
+  for (const app of ['Visual Studio Code', 'Kiro', 'CLI only']) {
+    const { v, api, popup, calls } = host(t, { sound: false });
+    const cli = app === 'CLI only';
+    v.env.appName = cli ? 'Visual Studio Code' : app;
+    v.extensions = { getExtension: (id) =>
+      app === 'Visual Studio Code' && id === 'kiro.kiro-for-vscode' ? {} : undefined };
+    v.window.createTerminal = (opts) => ({ show: () => calls.push(opts.shellArgs) });
+    api.show(item(42));
+    a.deepEqual(popup[0].buttons, [cli ? '用 CLI 恢复' : '打开会话']);
+    popup[0].click();
+    await new Promise(setImmediate);
+    a.deepEqual(calls, [cli ? ['chat', '--resume-id', 'sess_42'] :
+      ['kiroAgent.viewSession', 'sess_42', '标题42']]);
+  }
+});
+
 test('history-only still allows a user to open the selected session or use CLI', async (t) => {
   const { api, popup, v, cmd } = host(t, { completion: 'history', sound: true });
   api.show(item(21));

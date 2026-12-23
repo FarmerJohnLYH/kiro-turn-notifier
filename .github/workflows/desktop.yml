@@ -25,3 +25,27 @@ jobs:
         with:
           node-version: 24
       - run: node --test tests/events.test.cjs tests/io.test.cjs tests/remote.test.cjs
+
+  editor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        editor: [vscode, kiro]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install VSIX, run regression tests and activate in the desktop host
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a python tests/desktop/run.py ${{ matrix.editor }}
+          else
+            python tests/desktop/run.py ${{ matrix.editor }}
+          fi

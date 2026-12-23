@@ -1,0 +1,8 @@
+{
+  "name": "kiro-turn-host-test",
+  "publisher": "test",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["ui"],
+  "main": "./run.js"
+}

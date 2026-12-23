@@ -265,21 +265,71 @@ test('missing dir later appears, polling with no watcher still delivers', async 
   await r.scan();
   a.equal(got.length, 1);
 });
-test('remote session switch leaves Kiro cloud source unspecified', async () => {
+const SWITCH = 'kiroAgent.sessions.switch', VIEW = 'kiroAgent.viewSession',
+  FOCUS = 'kiroAgent.chatView.focus';
+
+test('SSH sends only a full ID across hosts, never a null window ID or a cloud source', async () => {
   const calls = [];
-  await openChat(
-    {
-      commands: {
-        executeCommand: async (...args) => {
-          calls.push(args);
-          return calls.length > 1;
-        },
-      },
-    },
-    { ssh: true, id: 'sess_X' },
-  );
-  a.deepEqual(calls[1], ['kiroAgent.sessions.switch', 'sess_X']);
+  const v = { commands: { executeCommand: async (...args) => {
+    calls.push(JSON.parse(JSON.stringify(args)));
+    return { accepted: true, sessionId: args[1] };
+  } } };
+  a.equal(await openChat(v, { ssh: true, id: 'sess_X' }), true);
+  a.deepEqual(calls, [[SWITCH, 'sess_X']]);
 });
+
+test('SSH focuses a cold chat surface once and retries with the same ID', async () => {
+  const calls = [];
+  const v = { commands: { executeCommand: async (...args) => {
+    calls.push(args);
+    if (calls.length === 1) return { accepted: false, reason: 'noSurface' };
+    if (args[0] === SWITCH) return { accepted: true, sessionId: args[1] };
+  } } };
+  a.ok(await openChat(v, { ssh: true, id: 'sess_X' }));
+  a.deepEqual(calls, [[SWITCH, 'sess_X'], [FOCUS], [SWITCH, 'sess_X']]);
+});
+
+test('SSH does not hide refusals or a different returned ID behind a void viewSession', async () => {
+  for (const result of [false, { accepted: false, reason: 'noSurface' },
+    { accepted: false, reason: 'activationFailed' }, { accepted: true, sessionId: 'sess_Y' }]) {
+    const calls = [];
+    const v = { commands: { executeCommand: async (name) => {
+      calls.push(name);
+      return result;
+    } } };
+    a.equal(await openChat(v, { ssh: true, id: 'sess_X' }), false);
+    a.ok(!calls.includes(VIEW));
+    a.ok(calls.length <= 3);
+  }
+});
+
+test('SSH legacy Kiro has only viewSession and accepts the original ID and title', async () => {
+  const calls = [];
+  const v = { commands: { getCommands: async () => [FOCUS, VIEW],
+    executeCommand: async (...args) => {
+      calls.push(args);
+      if (args[0] === SWITCH) throw Error('not found');
+    } } };
+  a.ok(await openChat(v, { ssh: true, id: 'sess_X', title: '标题' }));
+  a.deepEqual(calls, [[SWITCH, 'sess_X'], [VIEW, 'sess_X', '标题']]);
+});
+
+test('SSH command registration during startup and stale workspace guard', async () => {
+  for (const changed of [false, true]) {
+    let ready = false;
+    const calls = [];
+    const v = { commands: { getCommands: async () => [FOCUS], executeCommand: async (name) => {
+      calls.push(name);
+      if (name === FOCUS) ready = true;
+      else if (!ready) throw Error('still loading');
+      else return { accepted: true, sessionId: 'sess_X' };
+    } } };
+    a.equal(await openChat(v, { ssh: true, id: 'sess_X' }, undefined,
+      () => !(changed && ready)), !changed);
+    a.deepEqual(calls, changed ? [SWITCH, FOCUS] : [SWITCH, FOCUS, SWITCH]);
+  }
+});
+
 test('hook install is idempotent, removable and refuses untrusted roots and conflicting files', async () => {
   const { folder, v, data, put } = mock(),
     f = joinPath(folder, '.kiro/hooks/kiro-turn-notifier.json');
@@ -444,7 +494,7 @@ function attached(t, opts = {}) {
     messages = [],
     noop = { dispose() {} };
   const bar = { ...noop, show() {}, hide() {} };
-  let theme, changed;
+  let theme, changed, reset;
   const settings = {};
   const set = (key, value) => {
     settings[key] = value;
@@ -457,7 +507,7 @@ function attached(t, opts = {}) {
       changed = fn;
       return noop;
     },
-    onDidChangeWorkspaceFolders: () => noop,
+    onDidChangeWorkspaceFolders: (fn) => { reset = fn; return noop; },
   });
   v.extensions = { getExtension: () => undefined };
   v.env.appName = 'Visual Studio Code';
@@ -485,29 +535,102 @@ function attached(t, opts = {}) {
   };
   const instance = attach(v, ctx, '/unused', opts);
   t.after(() => ctx.subscriptions.forEach((s) => s.dispose()));
-  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme, set };
+  return { instance, v, folder, root, log, put, watchers, calls, messages, bar, theme, set, cmd, reset };
 }
-test('native VS Code SSH terminal uses fixed argv and remote cwd; IDE uses session command', async (t) => {
+test('VS Code UI cannot see remote Kiro via getExtension, completion goes straight to the sidebar', async (t) => {
+  const { v, instance, calls, log, put, messages, cmd } = attached(t);
+  const listener = instance.active[0];
+  await listener.busy;
+  a.equal(v.extensions.getExtension('kiro.kiro-for-vscode'), undefined);
+  v.commands.getCommands = async () => [SWITCH, VIEW];
+  v.commands.executeCommand = async (...args) => {
+    calls.push(args);
+    return { accepted: true, sessionId: args[1] };
+  };
+  put(log, end('a'));
+  await listener.scan();
+  await new Promise(setImmediate);
+  a.deepEqual(messages, [['✅ 会话 · Work · SSH dev', '打开会话']]);
+  a.deepEqual(calls, [[SWITCH, 'sess_A']]);
+  // Preview and history go straight to the original session as well.
+  let picks = 0;
+  v.window.showQuickPick = async (rows) => { picks++; return rows[0]; };
+  await cmd['kiroTurn.recent']();
+  a.equal(picks, 1);
+  await cmd['kiroTurn.preview']();
+  v.env.appName = 'Kiro';
+  put(log, end('a') + end('b'));
+  await listener.scan();
+  await new Promise(setImmediate);
+  a.deepEqual(calls, Array(4).fill([SWITCH, 'sess_A']));
+  a.deepEqual(messages.map((m) => m.slice(1)), Array(3).fill(['打开会话']));
+});
+
+test('SSH rejects stale clicks and late fallback choices after a workspace change', async (t) => {
+  const { instance, calls, v, reset } = attached(t);
+  const pending = [];
+  const prompt = (text, action) => new Promise((resolve) => pending.push(() => resolve(action)));
+  v.window.showInformationMessage = v.window.showWarningMessage = prompt;
+  const show = () => instance.show({ id: 'sess_A', kind: 'completed', ssh: true, at: Date.now() });
+  show();
+  reset();
+  pending.shift()();
+  await new Promise(setImmediate);
+  a.deepEqual(calls, []);
+  pending.length = 0;
+  v.commands.executeCommand = async () => false;
+  show();
+  pending.shift()();
+  await new Promise(setImmediate);
+  reset();
+  pending.shift()();
+  await new Promise(setImmediate);
+  a.deepEqual(calls, []);
+});
+
+test('SSH CLI is an explicit fallback only and preserves fixed argv and remote cwd', async (t) => {
   const { v, instance, folder, calls, log, put, messages } = attached(t);
   const l = instance.active[0];
   await l.busy;
+  let answer;
+  const warnings = [];
+  v.commands.getCommands = async () => [];
+  v.commands.executeCommand = async () => { throw Error('not installed'); };
+  v.window.showWarningMessage = async (text, ...actions) => {
+    warnings.push(actions);
+    return answer;
+  };
   put(log, end('a'));
   await l.scan();
-  await sleep(1);
+  await new Promise(setImmediate);
+  a.deepEqual(calls, []);
+  a.deepEqual(warnings, [['用 CLI 恢复']]);
+  answer = '用 CLI 恢复';
+  put(log, end('a') + end('b'));
+  await l.scan();
+  await new Promise(setImmediate);
+  a.equal(calls.length, 1);
   a.equal(calls[0].shellPath, 'kiro-cli');
   a.deepEqual(calls[0].shellArgs, ['chat', '--resume-id', 'sess_A']);
   a.equal(calls[0].cwd, folder);
-  v.env.appName = 'Kiro';
-  put(log, end('a') + end('b'));
-  await l.scan();
-  await sleep(1);
-  a.deepEqual(calls[1], ['kiroAgent.viewSession', 'sess_A', '会话']);
-  a.deepEqual(
-    messages.map((m) => m.slice(1)),
-    [['用 CLI 恢复'], ['打开会话']],
-  );
-  a.equal(messages[0][0], '✅ 会话 · Work · SSH dev');
+  a.deepEqual(messages.map((m) => m.slice(1)), [['打开会话'], ['打开会话']]);
 });
+
+test('SSH same-title notifications clicked out of order select distinct full IDs, even with privacy on', async (t) => {
+  const { v, instance, calls, set } = attached(t);
+  const clicks = [];
+  set('hideTitle', true);
+  v.window.showInformationMessage = (message, action) => new Promise((resolve) => {
+    a.ok(!message.includes('same title'));
+    a.equal(action, '打开会话');
+    clicks.push(() => resolve(action));
+  });
+  for (const id of ['sess_first123456', 'sess_second123456'])
+    instance.show({ ssh: true, kind: 'completed', id, title: 'same title', at: Date.now() });
+  for (const click of clicks.reverse()) { click(); await new Promise(setImmediate); }
+  a.deepEqual(calls, [[SWITCH, 'sess_second123456'], [SWITCH, 'sess_first123456']]);
+});
+
 test('theme changes keep icons, single actions and native colors; unsafe IDs never reach CLI', async (t) => {
   const { v, instance, theme, bar, messages, calls } = attached(t);
   for (const kind of [1, 2, 3, 4]) {
