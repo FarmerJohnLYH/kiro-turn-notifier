@@ -113,8 +113,11 @@ async function main() {
     await agent.activate();
   }
   let commands = await v.commands.getCommands(true);
-  for (let i = 0; i < 120 && !commands.includes(SWITCH); i++) {
-    await wait(250);
+  // A freshly booted guest can finish connecting well before its workspace
+  // extensions finish activating. This is setup time, not a notification retry.
+  const deadline = Date.now() + (ssh ? 180000 : 30000);
+  while (!commands.includes(SWITCH) && Date.now() < deadline) {
+    await wait(ssh ? 1000 : 250);
     commands = await v.commands.getCommands(true);
   }
   for (const name of ['menu', 'recent', 'tools', 'toggle']) {

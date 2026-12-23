@@ -23,6 +23,8 @@ def test(root, config, host, editor):
                   stdout=subprocess.PIPE, text=True, timeout=12).stdout.strip()
     if not project.startswith('/home/') or not project.endswith('/project'):
         raise RuntimeError('Unexpected scratch project path')
+    # Nested virtualization on hosted Intel Macs can be substantially slower.
+    guest_timeout = 540 if sys.platform == 'darwin' else 300
     ide = editor == 'kiro'
     exe = download(editor, root)
     app = (exe.parent.parent / 'Resources/app/out/cli.js' if sys.platform == 'darwin'
@@ -54,7 +56,7 @@ def test(root, config, host, editor):
             curl -fsSL --retry 2 "$2" -o agent.vsix
             if gzip -t agent.vsix 2>/dev/null; then gzip -dc agent.vsix >kiro.vsix; else mv agent.vsix kiro.vsix; fi
             ".vscode-server/bin/$1/bin/code-server" --extensions-dir "$HOME/.vscode-server/extensions" --install-extension "$HOME/kiro.vsix"
-        """.encode(), timeout=240)
+        """.encode(), timeout=guest_timeout)
     settings = data / 'User/settings.json'
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps({
@@ -71,7 +73,7 @@ def test(root, config, host, editor):
         run([exe, *flags, '--disable-gpu', '--disable-workspace-trust', '--disable-telemetry',
              '--skip-welcome', '--skip-release-notes', '--disable-updates',
              f'--extensionDevelopmentPath={HERE}', f'--extensionTestsPath={HERE / "run.js"}',
-             '--folder-uri', f'vscode-remote://{target}{project}'], env=env, timeout=240)
+             '--folder-uri', f'vscode-remote://{target}{project}'], env=env, timeout=guest_timeout)
     finally:
         if result.exists():
             print('SSH extension host:', result.read_text(encoding='utf-8'))
