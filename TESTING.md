@@ -2,7 +2,18 @@
 
 [下载 VSIX](https://raw.githubusercontent.com/FarmerJohnLYH/kiro-turn-notifier/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3/YuanhaoLiu.kiro-turn-notifier-1.1.2.vsix) · [远端跳转修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/94a710a6c1cc0f721c630040c385becc7bdca89a) · [侧栏就绪与点击顺序修复](https://github.com/FarmerJohnLYH/kiro-turn-notifier/commit/f6530d111a6fa1e202067978d0f62bf9e8d2aaf3)
 
-安装包 SHA-256 为 `9d28a50818113208715e24ea11d53ff8fe1ecb0c2a28ec5c89d78579c05452b6`。已从 GitHub 重新下载并与测试包逐字节比对。本次未发布到扩展商店。
+安装包 SHA-256 为 `9d28a50818113208715e24ea11d53ff8fe1ecb0c2a28ec5c89d78579c05452b6`。已从 GitHub 重新下载并与测试包逐字节比对。2026 年 12 月 23 日已同步发布到 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=YuanhaoLiu.kiro-turn-notifier) 和 [Open VSX](https://open-vsx.org/extension/YuanhaoLiu/kiro-turn-notifier)。
+
+## 商店发布后复测
+
+两个公开目录均返回 1.1.2。分别从两家商店下载的 VSIX 与上方测试包逐字节一致。下表为 Linux x64 隔离配置中的安装和回归结果，测试从实际安装目录读取扩展代码。
+
+| 下载来源 | VS Code 1.151.1 | Kiro IDE 1.7.76 |
+| --- | --- | --- |
+| [Marketplace 1.1.2](https://marketplace.visualstudio.com/_apis/public/gallery/publishers/YuanhaoLiu/vsextensions/kiro-turn-notifier/1.1.2/vspackage) | 117 通过，0 跳过 | 117 通过，0 跳过 |
+| [Open VSX 1.1.2](https://open-vsx.org/api/YuanhaoLiu/kiro-turn-notifier/1.1.2/file/YuanhaoLiu.kiro-turn-notifier-1.1.2.vsix) | 117 通过，0 跳过 | 117 通过，0 跳过 |
+
+另在两款编辑器中通过各自默认商店按扩展 ID `YuanhaoLiu.kiro-turn-notifier` 安装，未指定版本。VS Code 与 Kiro IDE 均安装了 1.1.2，核对全部 16 个扩展文件通过。
 
 ## 现象和修复
 
